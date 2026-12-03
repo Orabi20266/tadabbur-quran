@@ -71,8 +71,8 @@ export function Dashboard() {
     {
       to: '/ask',
       icon: MessageCircle,
-      title: 'اسأل IslamQA',
-      text: 'جواب منقول بنصّه مع مصدره.',
+      title: 'فتاوى الشيخ العثيمين',
+      text: 'إجابة مسنودة بمصادرها من المصنّف.',
     },
     {
       to: '/tafsir',

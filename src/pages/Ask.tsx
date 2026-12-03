@@ -13,14 +13,13 @@ import {
   Trash2,
 } from 'lucide-react';
 import { arabicNumber } from '../lib/quran';
-import { askIslamqa, IslamqaError, islamqaSearchUrl } from '../lib/islamqa';
-import type { IslamqaAnswer, IslamqaAnswerSet } from '../lib/islamqa';
+import { askFatwaRag, FatwaError, fatwaSourceUrl, sourceMeta } from '../lib/fatwaRag';
+import type { FatwaAnswerSet, FatwaSource } from '../lib/fatwaRag';
 import { collectResults } from '../lib/dorar';
 import type { DorarAnswer, DorarHadith, DorarItem } from '../lib/dorar';
 import { getCachedAnswer, offlineAnswers } from '../lib/dorarOffline';
 import type { CachedDorar } from '../lib/dorarOffline';
 import {
-  countLine,
   DISCLAIMER,
   DORAR_DISCLAIMER,
   dorarCountLine,
@@ -31,12 +30,13 @@ import {
   openingFor,
   PARTIAL,
   seedFor,
+  sourceCountLine,
   WELCOME,
 } from '../lib/chatLines';
 
-const STORAGE_KEY = 'tadabbur.ask.v3';
-/** محادثات الإصدارات القديمة كانت من مصدر آخر، فلا تُعرض هنا. */
-const LEGACY_KEYS = ['tadabbur.ask.v2', 'tadabbur.ask.v1'];
+/** مصدر الجواب تغيّر إلى فتاوى العثيمين؛ محادثات المصادر السابقة تُحذف. */
+const STORAGE_KEY = 'tadabbur.ask.v4';
+const LEGACY_KEYS = ['tadabbur.ask.v3', 'tadabbur.ask.v2', 'tadabbur.ask.v1'];
 const MAX_STORED = 8;
 /** ما يُحفظ من كل جواب في localStorage. */
 const MAX_KEPT = 6;
@@ -51,8 +51,8 @@ interface Turn {
   /** وقت السؤال، لعرضه في فقاعة المحادثة. */
   at: number;
   status: TurnStatus;
-  /** البحث الجديد يأتي من IslamQA وحده. */
-  answer?: IslamqaAnswerSet;
+  /** البحث الجديد يأتي من خدمة fatwa-rag وحدها. */
+  answer?: FatwaAnswerSet;
   /** الإجابات القديمة المحفوظة من الدرر تبقى قابلة للقراءة دون اتصال. */
   dorar?: DorarAnswer;
   /** الإجابة جاءت من المحفوظات لا من الشبكة. */
@@ -65,29 +65,29 @@ interface Stored {
 }
 
 const SUGGESTIONS = [
-  'فضل الصلاة على النبي',
-  'حكم الغيبة',
-  'بر الوالدين',
-  'حكم الربا',
-  'أذكار الصباح',
-  'تفسير آية الكرسي',
+  'فضل الدعوة إلى الله',
+  'آداب الدعاة إلى الله',
+  'الرفق في الدعوة',
+  'الأمر بالمعروف والنهي عن المنكر',
+  'الحكمة في الدعوة',
+  'الصبر على أذى الدعوة',
 ];
 
 const ERROR_TEXT: Record<string, string> = {
   'not-configured':
-    'لم يُضبط بعد رابط وسيط IslamQA. راجع إعدادات النشر في ملف .env.example.',
-  'upstream-blocked':
-    'تعذّر الوصول إلى موقع IslamQA الآن. أعد المحاولة بعد لحظات، أو افتح البحث في الموقع.',
-  'bad-response': 'وصل ردّ غير مفهوم من خدمة البحث. أعد المحاولة.',
-  network: 'تعذّر الاتصال بخدمة البحث. تحقّق من اتصالك ثم أعد المحاولة.',
-  timeout: 'تأخّر البحث أكثر من المتوقع. أعد المحاولة بعد لحظات.',
+    'لم يُضبط بعد عنوان خدمة الفتاوى. راجع إعدادات النشر في ملف .env.example.',
+  server:
+    'تعذّر تحضير الإجابة من الخدمة الآن. أعد المحاولة بعد لحظات.',
+  'bad-response': 'وصل ردّ غير مفهوم من خدمة الفتاوى. أعد المحاولة.',
+  network: 'تعذّر الاتصال بخدمة الفتاوى. تحقّق من اتصالك ثم أعد المحاولة.',
+  timeout: 'تأخّر تحضير الإجابة أكثر من المتوقع. أعد المحاولة بعد لحظات.',
   'query-too-short': 'اكتب سؤالاً أوضح بكلمتين على الأقل.',
 };
 
 function errorMessage(code: string | undefined): string {
   return (
     (code ? ERROR_TEXT[code] : undefined) ??
-    'تعذّر إحضار النتائج الآن. أعد المحاولة أو افتح البحث في موقع IslamQA.'
+    'تعذّر إحضار الإجابة الآن. أعد المحاولة بعد لحظات.'
   );
 }
 
@@ -112,27 +112,30 @@ function newId(): string {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-function isAnswer(value: unknown): value is IslamqaAnswer {
+function isFatwaSource(value: unknown): value is FatwaSource {
   if (!value || typeof value !== 'object') return false;
-  const item = value as Partial<IslamqaAnswer>;
+  const item = value as Partial<FatwaSource>;
   return (
-    typeof item.id === 'number' &&
-    Number.isSafeInteger(item.id) &&
-    item.id > 0 &&
-    typeof item.title === 'string'
+    typeof item.question === 'string' &&
+    typeof item.answer === 'string' &&
+    (item.question.length > 0 || item.answer.length > 0)
   );
 }
 
-/** لا تُقبل محادثة محفوظة إلا إن كانت نتائجها من IslamQA. */
-function normalizeAnswer(answer: unknown): IslamqaAnswerSet | undefined {
+/** لا تُقبل محادثة محفوظة إلا إن كانت إجابتها من خدمة الفتاوى. */
+function normalizeAnswer(answer: unknown): FatwaAnswerSet | undefined {
   if (!answer || typeof answer !== 'object') return undefined;
-  const record = answer as Partial<IslamqaAnswerSet>;
-  if (!Array.isArray(record.answers)) return undefined;
-  const answers = record.answers.filter(isAnswer).slice(0, MAX_KEPT);
+  const record = answer as Partial<FatwaAnswerSet>;
+  if (typeof record.answer !== 'string') return undefined;
+  const sources = Array.isArray(record.sources)
+    ? record.sources.filter(isFatwaSource).slice(0, MAX_KEPT)
+    : [];
+  // إجابة بلا مصادر وبلا نص ليست إجابةً تُعرض.
+  if (!record.answer && sources.length === 0) return undefined;
   return {
     query: typeof record.query === 'string' ? record.query : '',
-    answers,
-    total: typeof record.total === 'number' ? record.total : answers.length,
+    answer: record.answer,
+    sources,
     fetchedAt: typeof record.fetchedAt === 'number' ? record.fetchedAt : Date.now(),
   };
 }
@@ -184,7 +187,7 @@ function saveTurns(turns: Turn[]) {
       .map((turn) => {
         const saved: Turn = { ...turn };
         if (saved.answer) {
-          saved.answer = { ...saved.answer, answers: saved.answer.answers.slice(0, MAX_KEPT) };
+          saved.answer = { ...saved.answer, sources: saved.answer.sources.slice(0, MAX_KEPT) };
         }
         if (saved.dorar) {
           saved.dorar = {
@@ -219,7 +222,7 @@ function hadithMeta(hadith: DorarHadith): string {
 
 function Typing() {
   return (
-    <span className="chat-typing" role="status" aria-label="أبحث في IslamQA">
+    <span className="chat-typing" role="status" aria-label="أبحث في فتاوى الشيخ العثيمين">
       <span />
       <span />
       <span />
@@ -312,25 +315,31 @@ function ExcerptCard({
   );
 }
 
-function AnswerCard({
-  answer,
+/**
+ * بطاقة مصدر واحد: سؤال الفتوى ونصّها كما ورد في المصنّف، مع بيانات المجلد
+ * والباب والصفحات. النصّ يُعرض كما جاء من الخادم، ولا يُقتطع إلا بطول العرض.
+ */
+function SourceCard({
+  source,
   copyKey,
   copied,
   onCopy,
   expanded,
   onToggle,
 }: {
-  answer: IslamqaAnswer;
+  source: FatwaSource;
   copyKey: string;
   copied: string | null;
   onCopy: (key: string, text: string) => void;
   expanded: boolean;
   onToggle: () => void;
 }) {
+  const meta = sourceMeta(source);
+  const url = fatwaSourceUrl(source.id);
   return (
     <li className={`chat-msg is-in chat-item${expanded ? ' is-open' : ''}`}>
       <div className="chat-item-head">
-        <span className="chat-source-badge">الإسلام سؤال وجواب</span>
+        <span className="chat-source-badge">مجموع فتاوى العثيمين</span>
         <button
           className="chat-mini"
           type="button"
@@ -338,16 +347,16 @@ function AnswerCard({
             onCopy(
               copyKey,
               [
-                answer.title,
-                answer.question ? `السؤال: ${answer.question}` : '',
-                `الجواب:\n${answer.body}`,
-                answer.url,
+                source.question,
+                `الجواب:\n${source.answer}`,
+                meta,
+                url,
               ]
                 .filter(Boolean)
                 .join('\n\n'),
             )
           }
-          aria-label="نسخ الجواب"
+          aria-label="نسخ نص الفتوى"
         >
           {copied === copyKey ? (
             <Check size={13} aria-hidden />
@@ -358,13 +367,8 @@ function AnswerCard({
         </button>
       </div>
       <h3 className="chat-answer-title" dir="rtl">
-        {answer.title}
+        {source.question}
       </h3>
-      {answer.question ? (
-        <p className="chat-answer-question" dir="rtl">
-          {answer.question}
-        </p>
-      ) : null}
       <button
         className="chat-item-body"
         type="button"
@@ -372,14 +376,19 @@ function AnswerCard({
         aria-expanded={expanded}
       >
         <span className={`chat-item-text${expanded ? '' : ' is-clamped'}`}>
-          {answer.body}
+          {source.answer}
         </span>
       </button>
+      {meta ? <p className="chat-item-meta">{meta}</p> : null}
       <div className="chat-item-foot">
-        <a className="chat-mini" href={answer.url} target="_blank" rel="noreferrer">
-          اقرأ الجواب كاملاً في الموقع
-          <ExternalLink size={12} aria-hidden />
-        </a>
+        {url ? (
+          <a className="chat-mini" href={url} target="_blank" rel="noreferrer">
+            النص الأصلي في الخدمة
+            <ExternalLink size={12} aria-hidden />
+          </a>
+        ) : (
+          <span />
+        )}
         <button
           className="chat-mini"
           type="button"
@@ -523,7 +532,11 @@ function DorarTurn({
   );
 }
 
-function IslamqaTurn({
+/**
+ * إجابة خدمة الفتاوى: نصّ الإجابة كما أعادته، ثم المصادر المسترجعة لبناءها.
+ * إن لم يُعثر على مصدر يُقال ذلك صراحةً بدل اختلاق نتيجة.
+ */
+function FatwaTurn({
   turn,
   seed,
   copied,
@@ -532,12 +545,13 @@ function IslamqaTurn({
   onCopy,
   onToggleTurn,
   onToggleItem,
-}: TurnViewProps & { turn: Turn & { answer: IslamqaAnswerSet } }) {
+}: TurnViewProps & { turn: Turn & { answer: FatwaAnswerSet } }) {
   const answer = turn.answer;
-  const entries = answer.answers;
+  const entries = answer.sources;
   const total = entries.length;
   const visible = expanded ? entries : entries.slice(0, FIRST_VIEW);
   const hidden = total - visible.length;
+  const answerKey = `${turn.id}|answer`;
 
   if (!total) {
     return (
@@ -545,17 +559,6 @@ function IslamqaTurn({
         <p className="chat-greeting">{NO_ANSWER}</p>
         <p className="chat-note">{missingFor(seed)}</p>
         <p className="chat-note">{NOT_FOUND}</p>
-        <div className="chat-foot-actions">
-          <a
-            className="chat-action"
-            href={islamqaSearchUrl(answer.query || turn.question)}
-            target="_blank"
-            rel="noreferrer"
-          >
-            <ExternalLink size={14} aria-hidden />
-            البحث في الموقع
-          </a>
-        </div>
         <span className="chat-meta">
           <time>{clock(turn.at)}</time>
         </span>
@@ -567,7 +570,7 @@ function IslamqaTurn({
     <>
       <div className="chat-msg is-in">
         <p className="chat-greeting">{openingFor(seed)}</p>
-        <p>{countLine(answer.query, total)}</p>
+        <p>{sourceCountLine(answer.query || turn.question, total)}</p>
         {turn.cached ? (
           <p className="chat-note">من المحفوظات على جهازك — قد لا تكون هذه أحدث نتيجة.</p>
         ) : null}
@@ -576,13 +579,64 @@ function IslamqaTurn({
         </span>
       </div>
 
+      {answer.answer ? (
+        <div
+          className={`chat-msg is-in chat-item${openItems.has(answerKey) ? ' is-open' : ''}`}
+        >
+          <div className="chat-item-head">
+            <span className="chat-source-badge">الإجابة</span>
+            <button
+              className="chat-mini"
+              type="button"
+              onClick={() => onCopy(answerKey, answer.answer)}
+              aria-label="نسخ الإجابة"
+            >
+              {copied === answerKey ? (
+                <Check size={13} aria-hidden />
+              ) : (
+                <Copy size={13} aria-hidden />
+              )}
+              {copied === answerKey ? 'نُسخ' : 'نسخ'}
+            </button>
+          </div>
+          <button
+            className="chat-item-body"
+            type="button"
+            onClick={() => onToggleItem(answerKey)}
+            aria-expanded={openItems.has(answerKey)}
+          >
+            <span
+              className={`chat-item-text${openItems.has(answerKey) ? '' : ' is-clamped'}`}
+            >
+              {answer.answer}
+            </span>
+          </button>
+          <div className="chat-item-foot">
+            <span />
+            <button
+              className="chat-mini"
+              type="button"
+              onClick={() => onToggleItem(answerKey)}
+              aria-expanded={openItems.has(answerKey)}
+            >
+              {openItems.has(answerKey) ? 'أقلّ' : 'توسيع'}
+              <ChevronDown
+                size={13}
+                aria-hidden
+                className={openItems.has(answerKey) ? 'is-flipped' : undefined}
+              />
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <ol className="chat-results">
-        {visible.map((item) => {
-          const key = `${turn.id}|${item.id}`;
+        {visible.map((item, index) => {
+          const key = `${turn.id}|${item.id || index}`;
           return (
-            <AnswerCard
+            <SourceCard
               key={key}
-              answer={item}
+              source={item}
               copyKey={key}
               copied={copied}
               onCopy={onCopy}
@@ -604,15 +658,6 @@ function IslamqaTurn({
             {expanded ? 'أقلّ' : `عرض المزيد (${arabicNumber(hidden)})`}
           </button>
         ) : null}
-        <a
-          className="chat-action"
-          href={islamqaSearchUrl(turn.question)}
-          target="_blank"
-          rel="noreferrer"
-        >
-          <ExternalLink size={14} aria-hidden />
-          كل النتائج في الموقع
-        </a>
       </div>
 
       <div className="chat-msg is-in is-foot">
@@ -658,9 +703,10 @@ export function Ask() {
 
   const run = useCallback(async (id: string, question: string) => {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 45000);
+    // توليد الإجابة يستغرق وقتاً أطول من البحث: نمهله دقيقة كاملة.
+    const timer = window.setTimeout(() => controller.abort(), 60000);
     try {
-      const answer = await askIslamqa(question, controller.signal);
+      const answer = await askFatwaRag(question, controller.signal);
       if (!mountedRef.current) return;
       setTurns((prev) =>
         prev.map((turn) =>
@@ -671,7 +717,7 @@ export function Ask() {
       );
     } catch (error) {
       if (!mountedRef.current) return;
-      // البحث الجديد IslamQA فقط؛ المحفوظات القديمة تُعرض عند تعذّر الاتصال.
+      // البحث الجديد من خدمة الفتاوى فقط؛ المحفوظات القديمة تُعرض عند تعذّر الاتصال.
       const cached = getCachedAnswer(question);
       if (cached) {
         setTurns((prev) =>
@@ -686,7 +732,7 @@ export function Ask() {
       const code =
         (error as Error).name === 'AbortError'
           ? 'timeout'
-          : error instanceof IslamqaError
+          : error instanceof FatwaError
             ? error.code
             : 'network';
       setTurns((prev) =>
@@ -805,19 +851,10 @@ export function Ask() {
           <BookMarked size={20} />
         </span>
         <span className="chat-id">
-          <strong>الإسلام سؤال وجواب</strong>
-          <small>islamqa.info · {scopeLabel}</small>
+          <strong>فتاوى الشيخ العثيمين</strong>
+          <small>المجلد ٢٧ · {scopeLabel}</small>
         </span>
         <span className="chat-head-actions">
-          <a
-            className="chat-icon-btn"
-            href="https://islamqa.info/ar"
-            target="_blank"
-            rel="noreferrer"
-            aria-label="فتح موقع الإسلام سؤال وجواب"
-          >
-            <ExternalLink size={17} />
-          </a>
           {turns.length ? (
             <button
               className="chat-icon-btn"
@@ -860,8 +897,9 @@ export function Ask() {
           </div>
         ) : null}
         <p className="chat-notice">
-          الجواب منقول حرفياً من موقع IslamQA، ولا نضيف إليه رأياً. والمحفوظات
-          القديمة من الدرر تبقى على جهازك.
+          الإجابة تُصاغ من فتاوى الشيخ محمد بن صالح العثيمين (المجلد ٢٧) مع
+          ذكر مصادرها، وليست فتوى من عندنا. والمحفوظات القديمة من الدرر تبقى
+          على جهازك.
         </p>
 
         {turns.length === 0 ? (
@@ -927,15 +965,6 @@ export function Ask() {
                       <RefreshCw size={14} aria-hidden />
                       أعد المحاولة
                     </button>
-                    <a
-                      className="chat-action"
-                      href={islamqaSearchUrl(turn.question)}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      افتح الموقع
-                      <ExternalLink size={13} aria-hidden />
-                    </a>
                   </div>
                   <span className="chat-meta">
                     <time>{clock(turn.at)}</time>
@@ -944,7 +973,7 @@ export function Ask() {
               ) : turn.dorar ? (
                 <DorarTurn {...viewProps} turn={{ ...turn, dorar: turn.dorar }} />
               ) : turn.answer ? (
-                <IslamqaTurn {...viewProps} turn={{ ...turn, answer: turn.answer }} />
+                <FatwaTurn {...viewProps} turn={{ ...turn, answer: turn.answer }} />
               ) : (
                 <div className="chat-msg is-in is-no-answer">
                   <p className="chat-greeting">{NO_ANSWER}</p>
@@ -965,7 +994,7 @@ export function Ask() {
         }}
       >
         <label className="sr-only" htmlFor="chat-input">
-          سؤالك للإسلام سؤال وجواب
+          سؤالك لفتاوى الشيخ العثيمين
         </label>
         <div className="chat-field">
           <input

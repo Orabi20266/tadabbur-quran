@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  countLine,
   DISCLAIMER,
   DORAR_DISCLAIMER,
   dorarCountLine,
@@ -11,6 +10,7 @@ import {
   PARTIAL,
   resultsWord,
   seedFor,
+  sourceCountLine,
   WELCOME,
 } from './chatLines';
 
@@ -62,17 +62,21 @@ describe('chatLines', () => {
     expect(resultsWord(100)).toBe('١٠٠ نتيجة');
   });
 
-  it('writes one plain count line per answer', () => {
-    expect(countLine('حكم الغيبة', 3)).toBe(
-      'وجدت ٣ نتائج عن «حكم الغيبة» في موقع الإسلام سؤال وجواب.',
+  it('counts the fatwa sources behind an answer without claiming a ruling', () => {
+    expect(sourceCountLine('حكم الدعوة', 1)).toBe(
+      'اعتمدت الإجابة على فتوى واحدة عن «حكم الدعوة» من فتاوى الشيخ العثيمين.',
     );
-    expect(countLine('حكم الغيبة', 1)).toBe(
-      'وجدت نتيجة واحدة عن «حكم الغيبة» في موقع الإسلام سؤال وجواب.',
+    expect(sourceCountLine('حكم الدعوة', 2)).toBe(
+      'اعتمدت الإجابة على فتويتان عن «حكم الدعوة» من فتاوى الشيخ العثيمين.',
     );
-    expect(countLine('', 2)).toBe('وجدت نتيجتين في موقع الإسلام سؤال وجواب.');
-    expect(countLine('ا'.repeat(60), 3)).toBe(
-      'وجدت ٣ نتائج في موقع الإسلام سؤال وجواب.',
+    expect(sourceCountLine('حكم الدعوة', 3)).toBe(
+      'اعتمدت الإجابة على ٣ فتوى عن «حكم الدعوة» من فتاوى الشيخ العثيمين.',
     );
+    expect(sourceCountLine('', 3)).toBe(
+      'اعتمدت الإجابة على ٣ فتوى من فتاوى الشيخ العثيمين.',
+    );
+    expect(sourceCountLine('أ'.repeat(60), 3)).not.toMatch(/عن «/);
+    expect(sourceCountLine('حكم الدعوة', 3)).not.toMatch(/حلال|حرام|يجوز/);
   });
 
   it('keeps saved Dorar answers labelled as saved, not as a new search', () => {
@@ -80,6 +84,6 @@ describe('chatLines', () => {
       'وجدت نتيجتين عن «حكم الغيبة» في الدرر السنية.',
     );
     expect(DORAR_DISCLAIMER).toMatch(/الدرر السنية/);
-    expect(DORAR_DISCLAIMER).not.toMatch(/الإسلام سؤال وجواب|IslamQA/);
+    expect(DORAR_DISCLAIMER).not.toMatch(/الإسلام سؤال وجواب|IslamQA|العثيمين/);
   });
 });

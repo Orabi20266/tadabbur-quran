@@ -1,11 +1,15 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { installViewportLock } from './lib/viewportLock';
 import './styles/fonts.css';
 import './styles/tokens.css';
 import './styles/app.css';
 import { registerSW } from 'virtual:pwa-register';
 import { Capacitor } from '@capacitor/core';
+
+// الشاشة ثابتة على الهاتف: لا تكبير ولا تصغير.
+installViewportLock();
 
 // The native bundle is shipped inside the store binary. A service worker
 // would only serve stale assets there, so registration stays web-only.

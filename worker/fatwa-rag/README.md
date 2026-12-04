@@ -33,6 +33,9 @@ npx wrangler secret put GEMINI_CHAT_MODEL   # الافتراضي gemini-2.5-flas
 - `GET /api/search?q=&limit=`
 - `POST /api/ask` بجسم `{ "question": "...", "limit": 5 }`
 
+الخدمة لمجلد «الدعوة والأمر بالمعروف والنهي عن المنكر» فقط، وأي سؤال خارج
+هذا النطاق يُردّ برسالة نطاق واضحة بلا مصادر بدل إرجاع فتوى لا تجيب عنه.
+
 ## تحديث البيانات
 
 `data/fatwas.json` مُصدَّر من قاعدة `fatwa-rag` (عبر `GET /api/fatwas`). لتحديثه

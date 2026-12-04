@@ -61,11 +61,12 @@ function normalize(text) {
 }
 
 const STOPWORDS = new Set([
-  "من", "في", "على", "الى", "عن", "ان", "هل", "ما", "ماذا", "كيف", "متى",
+  "من", "في", "على", "علي", "الى", "الي", "عن", "ان", "هل", "ما", "ماذا", "كيف", "متى",
   "اين", "لماذا", "هذا", "هذه", "ذلك", "التي", "الذي", "الذين", "هو", "هي",
   "هم", "انا", "نحن", "كان", "يكون", "قد", "لا", "لم", "لن", "او", "ثم", "بل",
   "مع", "بين", "كل", "بعض", "اي", "ايضا", "هناك", "عند", "عندما", "حتى", "اذا",
-  "افعل", "يقول", "قال", "شي", "فضيله", "الشيخ", "العثيمين", "فتوى", "فتاوي"
+  "افعل", "يقول", "قال", "شي", "الله", "تعالى", "عز", "وجل",
+  "فضيله", "الشيخ", "العثيمين", "فتوى", "فتاوي"
 ]);
 
 /** جذع خفيف: إزالة «ال» التعريف وبعض اللواحق الشائعة. */
@@ -184,17 +185,58 @@ function clampLimit(value, fallback, max) {
   return Math.min(parsed, max);
 }
 
+/**
+ * جذور موضوعية لهذا المجلد (الدعوة والأمر بالمعروف والنهي عن المنكر).
+ * الأسئلة الخارجة عنها — كأحكام الصلاة والزكاة — تُردّ برسالة نطاق واضحة
+ * بدل إرجاع فتوى لا تجيب عنها.
+ */
+const TOPIC_ROOTS = [
+  "دع", "داع", "امر", "معروف", "نهي", "منكر", "نصح", "موعظ",
+  "احتساب", "هد", "رشد", "بلغ"
+];
+
+function isInScope(question) {
+  const tokens = tokenize(question);
+  if (!tokens.length) return false;
+  return tokens.some((token) => TOPIC_ROOTS.some((root) => token.includes(root)));
+}
+
 function retrieve(question, limit) {
   const queryNorm = normalize(question);
   const baseTokens = tokenize(question);
   if (!baseTokens.length) return [];
   const expandedTokens = expand(baseTokens);
 
-  const ranked = DOCS.map((doc) => ({
-    doc,
-    score: scoreDoc(baseTokens, expandedTokens, queryNorm, doc)
-  }))
-    .filter((entry) => entry.score > 0)
+  // تغطية السؤال: وزن كلمات المستخدم بندرتها (IDF) لا بعددها فقط، حتى لا
+  // يُجاب سؤال خارج نطاق المجلد لمجرد تطابق كلمة عامة مثل «حكم». الكلمة النادرة
+  // غير الموجودة في الفتاوى وزنها مرتفع، فتهبط التغطية ويُرفض السؤال.
+  const totalWeight = baseTokens.reduce((sum, token) => sum + idf(token), 0) || 1;
+  const coverage = (doc, token) =>
+    [token, ...(SYNONYMS[token] || [])].some(
+      (candidate) => doc.qset.has(candidate) || doc.sset.has(candidate) || doc.aset.has(candidate)
+    );
+  const coverageInQuestion = (doc, token) =>
+    [token, ...(SYNONYMS[token] || [])].some(
+      (candidate) => doc.qset.has(candidate) || doc.sset.has(candidate)
+    );
+
+  const ranked = DOCS.map((doc) => {
+    const matchedTokens = baseTokens.filter((token) => coverage(doc, token));
+    const matchedWeight = matchedTokens.reduce((sum, token) => sum + idf(token), 0);
+    return {
+      doc,
+      matched: matchedTokens.length,
+      ratio: matchedWeight / totalWeight,
+      score: scoreDoc(baseTokens, expandedTokens, queryNorm, doc)
+    };
+  })
+    .filter((entry) => {
+      if (entry.score <= 0) return false;
+      // سؤال من كلمة واحدة: نطلب أن ترد في نصّ سؤال الفتوى أو بابها، لا في
+      // جوابها عرضاً (مثل «الزكاة»).
+      if (baseTokens.length === 1) return coverageInQuestion(entry.doc, baseTokens[0]);
+      return entry.matched >= 2 && entry.ratio >= 0.5;
+    })
     .sort((a, b) => b.score - a.score)
     .slice(0, limit);
 
@@ -279,6 +321,17 @@ async function ask(env, body) {
       { error: `Question must not exceed ${MAX_QUERY_LENGTH} characters` },
       400
     );
+  }
+
+  if (!isInScope(trimmed)) {
+    return json({
+      answer:
+        "هذه الخدمة تعرض فتاوى المجلد ٢٧ من مجموع فتاوى الشيخ ابن عثيمين " +
+        "في الدعوة إلى الله والأمر بالمعروف والنهي عن المنكر، ولا يتوفر فيها " +
+        "جواب لهذا السؤال. جرّب سؤالاً عن الدعوة أو آداب الدعاة أو وسائلها.",
+      sources: [],
+      searchMode: "out-of-scope"
+    });
   }
 
   const limit = clampLimit(body?.limit, 5, 20);

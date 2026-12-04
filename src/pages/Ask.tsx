@@ -556,8 +556,8 @@ function FatwaTurn({
   if (!total) {
     return (
       <div className="chat-msg is-in is-no-answer">
-        <p className="chat-greeting">{NO_ANSWER}</p>
-        <p className="chat-note">{missingFor(seed)}</p>
+        <p className="chat-greeting">{answer.answer || NO_ANSWER}</p>
+        {answer.answer ? null : <p className="chat-note">{missingFor(seed)}</p>}
         <p className="chat-note">{NOT_FOUND}</p>
         <span className="chat-meta">
           <time>{clock(turn.at)}</time>

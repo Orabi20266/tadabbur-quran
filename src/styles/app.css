@@ -3866,6 +3866,29 @@ input[type='range'] {
   line-height: 1.7;
 }
 
+/* إجابة الفتاوى في رسالة واحدة: النصّ ثم زر المصادر داخلها */
+.chat-answer {
+  max-width: 92%;
+}
+
+.chat-answer-text {
+  margin: 6px 4px 2px !important;
+  white-space: pre-wrap;
+}
+
+.chat-answer .chat-item-head {
+  padding-inline: 4px;
+}
+
+.chat-answer .chat-item-foot {
+  justify-content: space-between;
+  padding: 2px 4px 0;
+}
+
+.chat-answer .chat-answer-disclaimer {
+  margin-top: 6px !important;
+}
+
 /* نص مصدر من فتاوى الشيخ العثيمين */
 .chat-item {
   max-width: 94%;

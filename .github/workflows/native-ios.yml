@@ -44,7 +44,7 @@ jobs:
       - name: Build web bundle
         run: npm run build
         env:
-          VITE_FATWA_API_URL: ${{ vars.VITE_FATWA_API_URL }}
+          VITE_FATWA_API_URL: ${{ vars.VITE_FATWA_API_URL || 'https://tadabbur-fatwa.bnanbrand.workers.dev' }}
 
       - name: Ensure CocoaPods
         run: |

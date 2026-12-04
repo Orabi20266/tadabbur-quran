@@ -37,7 +37,7 @@ jobs:
         run: npm run build
         env:
           # عنوان خدمة fatwa-rag العام؛ يُضبط في Settings → Variables → Actions
-          VITE_FATWA_API_URL: ${{ vars.VITE_FATWA_API_URL }}
+          VITE_FATWA_API_URL: ${{ vars.VITE_FATWA_API_URL || 'https://tadabbur-fatwa.bnanbrand.workers.dev' }}
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

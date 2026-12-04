@@ -1,10 +1,14 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { installViewportLock } from './lib/viewportLock';
 import './styles/fonts.css';
 import './styles/tokens.css';
 import './styles/app.css';
 import { registerSW } from 'virtual:pwa-register';
+
+// الشاشة ثابتة على الهاتف: لا تكبير ولا تصغير.
+installViewportLock();
 
 if (import.meta.env.PROD) {
   registerSW({ immediate: true });

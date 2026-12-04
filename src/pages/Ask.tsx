@@ -30,7 +30,6 @@ import {
   openingFor,
   PARTIAL,
   seedFor,
-  sourceCountLine,
   WELCOME,
 } from '../lib/chatLines';
 
@@ -533,12 +532,11 @@ function DorarTurn({
 }
 
 /**
- * إجابة خدمة الفتاوى: نصّ الإجابة كما أعادته، ثم المصادر المسترجعة لبناءها.
- * إن لم يُعثر على مصدر يُقال ذلك صراحةً بدل اختلاق نتيجة.
+ * إجابة خدمة الفتاوى في رسالة واحدة: نصّ الإجابة وحده، والمصادر خلف زر
+ * «المصادر» داخل الرسالة نفسها. لا ترحيب منفصل ولا سطر عدّ ولا تكرار للنصّ.
  */
 function FatwaTurn({
   turn,
-  seed,
   copied,
   expanded,
   openItems,
@@ -549,123 +547,80 @@ function FatwaTurn({
   const answer = turn.answer;
   const entries = answer.sources;
   const total = entries.length;
-  const visible = expanded ? entries : entries.slice(0, FIRST_VIEW);
-  const hidden = total - visible.length;
   const answerKey = `${turn.id}|answer`;
-
-  if (!total) {
-    return (
-      <div className="chat-msg is-in is-no-answer">
-        <p className="chat-greeting">{answer.answer || NO_ANSWER}</p>
-        {answer.answer ? null : <p className="chat-note">{missingFor(seed)}</p>}
-        <p className="chat-note">{NOT_FOUND}</p>
-        <span className="chat-meta">
-          <time>{clock(turn.at)}</time>
-        </span>
-      </div>
-    );
-  }
 
   return (
     <>
-      <div className="chat-msg is-in">
-        <p className="chat-greeting">{openingFor(seed)}</p>
-        <p>{sourceCountLine(answer.query || turn.question, total)}</p>
+      <div className="chat-msg is-in chat-answer">
+        <div className="chat-item-head">
+          <span className="chat-source-badge">الإجابة</span>
+          <button
+            className="chat-mini"
+            type="button"
+            onClick={() => onCopy(answerKey, answer.answer)}
+            aria-label="نسخ الإجابة"
+          >
+            {copied === answerKey ? (
+              <Check size={13} aria-hidden />
+            ) : (
+              <Copy size={13} aria-hidden />
+            )}
+            {copied === answerKey ? 'نُسخ' : 'نسخ'}
+          </button>
+        </div>
+
+        <p className="chat-item-text chat-answer-text">{answer.answer || NO_ANSWER}</p>
+
         {turn.cached ? (
           <p className="chat-note">من المحفوظات على جهازك — قد لا تكون هذه أحدث نتيجة.</p>
         ) : null}
-        <span className="chat-meta">
-          <time>{clock(turn.at)}</time>
-        </span>
-      </div>
 
-      {answer.answer ? (
-        <div
-          className={`chat-msg is-in chat-item${openItems.has(answerKey) ? ' is-open' : ''}`}
-        >
-          <div className="chat-item-head">
-            <span className="chat-source-badge">الإجابة</span>
+        <div className="chat-item-foot">
+          {total ? (
             <button
               className="chat-mini"
               type="button"
-              onClick={() => onCopy(answerKey, answer.answer)}
-              aria-label="نسخ الإجابة"
+              onClick={onToggleTurn}
+              aria-expanded={expanded}
             >
-              {copied === answerKey ? (
-                <Check size={13} aria-hidden />
-              ) : (
-                <Copy size={13} aria-hidden />
-              )}
-              {copied === answerKey ? 'نُسخ' : 'نسخ'}
-            </button>
-          </div>
-          <button
-            className="chat-item-body"
-            type="button"
-            onClick={() => onToggleItem(answerKey)}
-            aria-expanded={openItems.has(answerKey)}
-          >
-            <span
-              className={`chat-item-text${openItems.has(answerKey) ? '' : ' is-clamped'}`}
-            >
-              {answer.answer}
-            </span>
-          </button>
-          <div className="chat-item-foot">
-            <span />
-            <button
-              className="chat-mini"
-              type="button"
-              onClick={() => onToggleItem(answerKey)}
-              aria-expanded={openItems.has(answerKey)}
-            >
-              {openItems.has(answerKey) ? 'أقلّ' : 'توسيع'}
+              {expanded ? 'إخفاء المصادر' : `المصادر (${arabicNumber(total)})`}
               <ChevronDown
                 size={13}
                 aria-hidden
-                className={openItems.has(answerKey) ? 'is-flipped' : undefined}
+                className={expanded ? 'is-flipped' : undefined}
               />
             </button>
-          </div>
+          ) : (
+            <span />
+          )}
+          <span className="chat-meta">
+            <time>{clock(turn.at)}</time>
+          </span>
         </div>
+
+        {total ? null : <p className="chat-note">{NOT_FOUND}</p>}
+
+        <p className="chat-note chat-answer-disclaimer">{DISCLAIMER}</p>
+      </div>
+
+      {total && expanded ? (
+        <ol className="chat-results">
+          {entries.map((item, index) => {
+            const key = `${turn.id}|${item.id || index}`;
+            return (
+              <SourceCard
+                key={key}
+                source={item}
+                copyKey={key}
+                copied={copied}
+                onCopy={onCopy}
+                expanded={openItems.has(key)}
+                onToggle={() => onToggleItem(key)}
+              />
+            );
+          })}
+        </ol>
       ) : null}
-
-      <ol className="chat-results">
-        {visible.map((item, index) => {
-          const key = `${turn.id}|${item.id || index}`;
-          return (
-            <SourceCard
-              key={key}
-              source={item}
-              copyKey={key}
-              copied={copied}
-              onCopy={onCopy}
-              expanded={openItems.has(key)}
-              onToggle={() => onToggleItem(key)}
-            />
-          );
-        })}
-      </ol>
-
-      <div className="chat-list-foot">
-        {hidden > 0 || expanded ? (
-          <button className="chat-action" type="button" onClick={onToggleTurn}>
-            <ChevronDown
-              size={14}
-              aria-hidden
-              className={expanded ? 'is-flipped' : undefined}
-            />
-            {expanded ? 'أقلّ' : `عرض المزيد (${arabicNumber(hidden)})`}
-          </button>
-        ) : null}
-      </div>
-
-      <div className="chat-msg is-in is-foot">
-        <p className="chat-note">{DISCLAIMER}</p>
-        <span className="chat-meta">
-          <time>{clock(turn.at)}</time>
-        </span>
-      </div>
     </>
   );
 }

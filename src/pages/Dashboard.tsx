@@ -71,7 +71,7 @@ export function Dashboard() {
     {
       to: '/ask',
       icon: MessageCircle,
-      title: 'فتاوى الشيخ العثيمين',
+      title: 'فتاوى تدبر',
       text: 'إجابة مسنودة بمصادرها من المصنّف.',
     },
     {

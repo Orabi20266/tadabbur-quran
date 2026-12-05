@@ -16,6 +16,7 @@
  */
 
 import FATWAS from "../data/fatwas.json";
+import BOOKS from "../data/books.json";
 
 const MAX_QUERY_LENGTH = 1000;
 const DEFAULT_CHAT_MODEL = "gemini-3.5-flash";
@@ -112,12 +113,18 @@ function tokenize(text) {
     .map(stem);
 }
 
+function sourceKey(source) {
+  const volume = source?.volume === null || source?.volume === undefined ? "" : String(source.volume);
+  return `${source?.book_title || ""}||${volume}`;
+}
+
 const DOCS = FATWAS.map((fatwa) => {
   const qTokens = tokenize(fatwa.question);
   const aTokens = tokenize(fatwa.answer);
   const secTokens = tokenize(fatwa.metadata?.section || "");
   return {
     fatwa,
+    bookKey: sourceKey(fatwa.source),
     qNorm: normalize(fatwa.question),
     qset: new Set(qTokens),
     aset: new Set(aTokens),
@@ -187,25 +194,50 @@ function clampLimit(value, fallback, max) {
 }
 
 /**
- * جذور موضوعية لهذا المجلد (الدعوة والأمر بالمعروف والنهي عن المنكر).
- * الأسئلة الخارجة عنها — كأحكام الصلاة والزكاة — تُردّ برسالة نطاق واضحة
- * بدل إرجاع فتوى لا تجيب عنها.
+ * نطاق الكتب: كل كتاب في `data/books.json` قد يحدّد `scope_roots` إن كان
+ * مجلداً موضوعياً (مثل مجلد الدعوة). الكتب التي لا تحدّد جذوراً — أو التي
+ * أُضيفت بياناتها دون تسجيلها في البيان — تُعدّ عامة وتُبحث في كل موضوعاتها.
+ *
+ * الأسئلة الخارجة عن نطاق كل الكتب الموضوعية تُردّ برسالة نطاق واضحة بلا
+ * مصادر، بدل إرجاع فتوى لا تجيب عنها.
  */
-const TOPIC_ROOTS = [
-  "دع", "داع", "امر", "معروف", "نهي", "منكر", "نصح", "موعظ",
-  "احتساب", "هد", "رشد", "بلغ"
-];
-
-function isInScope(question) {
-  const tokens = tokenize(question);
-  if (!tokens.length) return false;
-  return tokens.some((token) => TOPIC_ROOTS.some((root) => token.includes(root)));
+const BOOK_KEYS = new Set(BOOKS.map(sourceKey));
+const SCOPED_BOOKS = BOOKS.filter(
+  (book) => Array.isArray(book.scope_roots) && book.scope_roots.length
+);
+const UNSCOPED_KEYS = new Set(
+  BOOKS.filter((book) => !Array.isArray(book.scope_roots) || !book.scope_roots.length).map(
+    sourceKey
+  )
+);
+// كتاب موجود في البيانات ولم يُسجّل في البيان: نعامله كعام غير مقيّد.
+for (const doc of DOCS) {
+  if (!BOOK_KEYS.has(doc.bookKey)) UNSCOPED_KEYS.add(doc.bookKey);
 }
 
-function retrieve(question, limit) {
+/**
+ * مفاتيح الكتب المسموح البحث فيها لهذا السؤال، أو `null` إن كان البحث مفتوحاً
+ * لكل الكتب. مجموعة فارغة تعني: السؤال خارج نطاق كل المصادر المتاحة.
+ */
+function allowedBooks(question) {
+  if (!SCOPED_BOOKS.length) return null;
+  const tokens = tokenize(question);
+  if (!tokens.length) return new Set();
+
+  const matched = SCOPED_BOOKS.filter((book) =>
+    book.scope_roots.some((root) => tokens.some((token) => token.includes(root)))
+  ).map(sourceKey);
+
+  if (matched.length) return new Set([...matched, ...UNSCOPED_KEYS]);
+  if (UNSCOPED_KEYS.size) return new Set(UNSCOPED_KEYS);
+  return new Set();
+}
+
+function retrieve(question, limit, allowed = null) {
   const queryNorm = normalize(question);
   const baseTokens = tokenize(question);
   if (!baseTokens.length) return [];
+  if (allowed && !allowed.size) return [];
   const expandedTokens = expand(baseTokens);
 
   // تغطية السؤال: وزن كلمات المستخدم بندرتها (IDF) لا بعددها فقط، حتى لا
@@ -221,7 +253,7 @@ function retrieve(question, limit) {
       (candidate) => doc.qset.has(candidate) || doc.sset.has(candidate)
     );
 
-  const ranked = DOCS.map((doc) => {
+  const ranked = DOCS.filter((doc) => !allowed || allowed.has(doc.bookKey)).map((doc) => {
     const matchedTokens = baseTokens.filter((token) => coverage(doc, token));
     const matchedWeight = matchedTokens.reduce((sum, token) => sum + idf(token), 0);
     return {
@@ -324,19 +356,23 @@ async function ask(env, body) {
     );
   }
 
-  if (!isInScope(trimmed)) {
+  const allowed = allowedBooks(trimmed);
+  if (allowed && !allowed.size) {
+    const topics = [...new Set(SCOPED_BOOKS.map((book) => book.volume_title).filter(Boolean))];
+    const hint = topics.length
+      ? `تشمل المصادر المتاحة: ${topics.join("، ")}.`
+      : "لا تتوفر مصادر تغطي هذا الموضوع.";
     return json({
       answer:
-        "هذه الخدمة تعرض فتاوى المجلد ٢٧ من مجموع فتاوى الشيخ ابن عثيمين " +
-        "في الدعوة إلى الله والأمر بالمعروف والنهي عن المنكر، ولا يتوفر فيها " +
-        "جواب لهذا السؤال. جرّب سؤالاً عن الدعوة أو آداب الدعاة أو وسائلها.",
+        `لا يتوفر في المصادر المتاحة جواب لهذا السؤال. ${hint} ` +
+        "جرّب سؤالاً في هذه الموضوعات أو صياغة أخرى.",
       sources: [],
       searchMode: "out-of-scope"
     });
   }
 
   const limit = clampLimit(body?.limit, 5, 20);
-  const results = retrieve(trimmed, limit);
+  const results = retrieve(trimmed, limit, allowed);
 
   if (!results.length) {
     return json({
@@ -409,7 +445,8 @@ export default {
         status: "ok",
         message: "Fatwa RAG API is running",
         engine: env.GEMINI_API_KEY ? "gemini" : "keyword",
-        records: FATWAS.length
+        records: FATWAS.length,
+        books: new Set(FATWAS.map((fatwa) => fatwa.source?.book_title).filter(Boolean)).size
       });
     }
 
@@ -436,7 +473,11 @@ export default {
         );
       }
       const limit = clampLimit(url.searchParams.get("limit"), 5, 20);
-      const results = retrieve(query.trim(), limit);
+      const allowed = allowedBooks(query.trim());
+      if (allowed && !allowed.size) {
+        return json({ results: [], searchMode: "out-of-scope" });
+      }
+      const results = retrieve(query.trim(), limit, allowed);
       return json({ results, searchMode: "keyword" });
     }
 

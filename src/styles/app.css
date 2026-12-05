@@ -3851,6 +3851,10 @@ input[type='range'] {
   color: var(--success);
   font-size: 10.5px;
   font-weight: 700;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chat-answer-title {

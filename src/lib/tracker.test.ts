@@ -17,6 +17,7 @@ function makeTracker(
     detectMistakes?: boolean;
     detectTashkeel?: boolean;
     confirmMistakes?: boolean;
+    unknownTolerance?: number;
   } = {},
 ) {
   const words = patch.words ?? wordsForRange(112, 1, 4);
@@ -38,6 +39,7 @@ function makeTracker(
     detectTashkeel: patch.detectTashkeel ?? true,
     dontProgressUntilFixed: patch.dontProgressUntilFixed ?? false,
     confirmMistakes: patch.confirmMistakes ?? false,
+    unknownTolerance: patch.unknownTolerance,
     onConfirmation: (request) => {
       confirmation = request;
     },
@@ -100,6 +102,30 @@ describe('TranscriptTracker', () => {
     h.tracker.feed([spoken[0]]);
     expect(h.events.map((e) => e.type)).toEqual(['wrong', 'correct']);
     expect(h.cursor()).toBe(1);
+  });
+
+  it('does not accuse until the tolerance is reached', () => {
+    const h = makeTracker({ unknownTolerance: 3 });
+    h.tracker.feed(['سيارة']);
+    h.tracker.feed(['طيارة']);
+    expect(h.events).toHaveLength(0);
+    expect(h.cursor()).toBe(0);
+    h.tracker.feed(['قطار']);
+    expect(h.events.map((e) => e.type)).toEqual(['wrong']);
+    expect(h.events[0].meta?.recitedText).toBe('قطار');
+    // The reader keeps reciting; the wrong word is not re-accused and the
+    // cursor moves on without waiting for a correction.
+    h.tracker.feed([spoken[0]]);
+    expect(h.events.map((e) => e.type)).toEqual(['wrong', 'correct']);
+    expect(h.cursor()).toBe(1);
+  });
+
+  it('never stops the cursor for a suspected mistake by default', () => {
+    const h = makeTracker();
+    h.tracker.feed(['سيارة', 'سيارة']);
+    expect(h.events.map((e) => e.type)).toEqual(['wrong']);
+    expect(h.blocked()).toBe(false);
+    expect(h.cursor()).toBe(0);
   });
 
   it('holds a suspected mistake until the reader confirms it', () => {

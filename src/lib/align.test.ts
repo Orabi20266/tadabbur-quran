@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   alignToken,
+  findJump,
+  findPhrase,
   levenshtein,
   matchAt,
   normalizeToken,
@@ -265,5 +267,112 @@ describe('alignment', () => {
       offset: 0,
       span: 2,
     });
+  });
+});
+
+describe('findPhrase', () => {
+  const surah = [
+    'بسم',
+    'الله',
+    'الرحمن',
+    'الرحيم',
+    'الحمد',
+    'لله',
+    'رب',
+    'العالمين',
+  ];
+
+  it('finds a unique run of words away from the cursor', () => {
+    expect(findPhrase(['رب', 'العالمين'], surah)).toEqual([
+      { start: 6, score: 1 },
+    ]);
+  });
+
+  it('returns every occurrence so repeated phrases stay ambiguous', () => {
+    const hits = findPhrase(['الله'], surah);
+    expect(hits.map((hit) => hit.start)).toEqual([1]);
+    const repeated = ['قل', 'هو', 'الله', 'قل', 'هو', 'الله'];
+    expect(findPhrase(['قل', 'هو'], repeated).map((hit) => hit.start)).toEqual([0, 3]);
+  });
+
+  it('tolerates the recogniser dropping a long vowel', () => {
+    const hits = findPhrase(['الرحمان'], ['بسم', 'الله', 'الرحمن', 'الرحيم']);
+    expect(hits[0]).toMatchObject({ start: 2 });
+  });
+
+  it('does not match unrelated words', () => {
+    expect(findPhrase(['سيارة', 'طيارة'], surah)).toEqual([]);
+  });
+
+  it('handles empty and oversized inputs safely', () => {
+    expect(findPhrase([], surah)).toEqual([]);
+    expect(findPhrase([...surah, 'زائد'], surah)).toEqual([]);
+  });
+});
+
+describe('findJump', () => {
+  // 0..9 then a unique run at 19..21.
+  const passage = [
+    'قل',
+    'هو',
+    'الله',
+    'احد',
+    'الله',
+    'الصمد',
+    'لم',
+    'يلد',
+    'ولم',
+    'يولد',
+    'رب',
+    'العالمين',
+    'الرحمن',
+    'الرحيم',
+    'مالك',
+    'يوم',
+    'الدين',
+    'اهدنا',
+    'الصراط',
+    'المستقيم',
+    'صراط',
+    'الذين',
+  ];
+
+  it('jumps to a unique run away from the cursor', () => {
+    expect(findJump(['الصراط', 'المستقيم'], passage, 2)).toEqual({
+      start: 18,
+      used: 2,
+    });
+  });
+
+  it('does not jump when the words also occur at the cursor', () => {
+    expect(findJump(['قل', 'هو'], passage, 0)).toBeNull();
+  });
+
+  it('ignores a move of only a few words', () => {
+    // «الرحمن الرحيم» occurs at 12; the cursor at 10 is close enough to be
+    // ordinary recitation rather than a restart.
+    expect(findJump(['الرحمن', 'الرحيم'], passage, 10)).toBeNull();
+  });
+
+  it('waits when a two-word phrase repeats in the passage', () => {
+    expect(findJump(['الله'], passage, 0)).toBeNull();
+    const repeatedPair = ['قل', 'هو', 'الله', 'قل', 'هو', 'احد'];
+    // Both occurrences are far from the cursor, so the pair is ambiguous.
+    expect(findJump(['قل', 'هو'], repeatedPair, 100)).toBeNull();
+  });
+
+  it('uses three words to disambiguate a repeated pair', () => {
+    // «قل هو» repeats, but only the first occurrence continues with «الله».
+    const repeated = ['قل', 'هو', 'الله', 'احد', 'قل', 'هو', 'الصمد', 'لم'];
+    expect(findJump(['قل', 'هو', 'الله'], repeated, 10)).toEqual({
+      start: 0,
+      used: 3,
+    });
+  });
+
+  it('prefers the three-word anchor when a unique pair is nearby', () => {
+    const words = ['بسم', 'الله', 'الرحمن', 'الرحيم', 'الحمد', 'لله'];
+    // Three words at 0 match; the cursor is at 4, within `near`, so no jump.
+    expect(findJump(['بسم', 'الله', 'الرحمن'], words, 4)).toBeNull();
   });
 });

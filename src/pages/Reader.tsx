@@ -41,6 +41,7 @@ import {
   wordsForRange,
   wordsOf,
 } from '../lib/quran';
+import { findJump, normalizeToken } from '../lib/align';
 import type {
   DetectorWord,
   EventType,
@@ -48,12 +49,8 @@ import type {
   SpeechEngine,
   WordStatus,
 } from '../lib/types';
-import { TranscriptTracker } from '../lib/tracker';
-import type {
-  ConfirmationChoice,
-  ConfirmationRequest,
-  TrackerMeta,
-} from '../lib/tracker';
+import { isPreamblePhrase, TranscriptTracker } from '../lib/tracker';
+import type { TrackerMeta } from '../lib/tracker';
 import { playMistakeSound, primeMistakeSound } from '../lib/sound';
 import { muqattaahAt, spokenHint } from '../lib/muqattaat';
 import { useSpeech } from '../lib/useSpeech';
@@ -63,6 +60,8 @@ import { WordHistoryPanel } from '../components/WordHistoryPanel';
 import { MistakesList } from '../components/MistakesList';
 
 const PAGE = 5;
+/** A jump anchor is this many heard words (2 or 3), never a single word. */
+const JUMP_WINDOW = 3;
 
 interface Summary {
   words: number;
@@ -97,8 +96,6 @@ export function Reader() {
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState(0);
   const [blockedWord, setBlockedWord] = useState<DetectorWord | null>(null);
-  /** A misheard word awaiting the reader's decision; no mistake is stored yet. */
-  const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
   const [cursor, setCursor] = useState(0);
   const [mistakesOpen, setMistakesOpen] = useState(false);
   const [historyWord, setHistoryWord] = useState<string | null>(null);
@@ -125,6 +122,39 @@ export function Reader() {
     return wordsForRange(surah, from, to).findIndex((w) => w.key === historyWord);
   }, [historyWord, surah, from, to]);
 
+  // Every word of the surah, so a restart from another passage can be located
+  // without being limited to the five ayahs on screen.
+  const surahWords = useMemo(
+    () =>
+      wordsForRange(surah, 1, sData.total_verses).map((word) => ({
+        ...word,
+        normalized: normalizeArabic(
+          wordsOf(word.surah, word.ayah)[word.index] ?? '',
+        ),
+      })),
+    [surah, sData.total_verses],
+  );
+  const surahNorms = useMemo(
+    () => surahWords.map((word) => word.normalized),
+    [surahWords],
+  );
+  // Absolute index (inside `surahWords`) of the first word on screen.
+  const pageStartAbs = useMemo(() => {
+    const index = surahWords.findIndex((word) => word.ayah === from);
+    return index < 0 ? 0 : index;
+  }, [surahWords, from]);
+
+  const surahWordsRef = useRef(surahWords);
+  surahWordsRef.current = surahWords;
+  const surahNormsRef = useRef(surahNorms);
+  surahNormsRef.current = surahNorms;
+  const pageStartAbsRef = useRef(pageStartAbs);
+  pageStartAbsRef.current = pageStartAbs;
+  const viewRef = useRef({ surah, from, to, hidden });
+  viewRef.current = { surah, from, to, hidden };
+  const searchParamsRef = useRef(searchParams);
+  searchParamsRef.current = searchParams;
+
   const trackerRef = useRef<TranscriptTracker | null>(null);
   const pausedRef = useRef(false);
   /**
@@ -133,14 +163,106 @@ export function Reader() {
    * the next page's tracker exists waits here instead of being dropped.
    */
   const pendingTokensRef = useRef<string[]>([]);
-  const handleTokens = useCallback((tokens: string[]) => {
-    if (pausedRef.current) return;
-    for (const token of tokens) {
-      const tracker = trackerRef.current;
-      if (!tracker || tracker.isDone()) pendingTokensRef.current.push(token);
-      else tracker.feed([token]);
-    }
+  /** Last heard words, held to recognise a restart from another position. */
+  const jumpBufferRef = useRef<{ raw: string; normalized: string }[]>([]);
+  /** Word to land on when a jump replaces the current page's tracker. */
+  const pendingSeekRef = useRef<string | null>(null);
+  const toastTimer = useRef<number | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
+
+  /**
+   * Look for the last two or three heard words somewhere else in the surah.
+   * A pair is only trusted when it is nearly exact and occurs exactly once; a
+   * triple tolerates the small phonetic differences the recogniser introduces.
+   * A match close to the cursor is ordinary recitation, never a jump.
+   */
+  const findJumpTarget = useCallback(
+    (buffer: { raw: string; normalized: string }[]) => {
+      const tracker = trackerRef.current;
+      const norms = surahNormsRef.current;
+      if (!tracker || !norms.length) return null;
+      const cursor = pageStartAbsRef.current + tracker.getCursor();
+      return findJump(
+        buffer.map((entry) => entry.normalized),
+        norms,
+        cursor,
+      );
+    },
+    [],
+  );
+
+  const handleTokens = useCallback(
+    (tokens: string[]) => {
+      if (pausedRef.current || !sessionIdRef.current) return;
+      for (let index = 0; index < tokens.length; index += 1) {
+        const raw = tokens[index];
+        const normalized = normalizeToken(raw);
+        if (!normalized) continue;
+        const buffer = jumpBufferRef.current;
+        buffer.push({ raw, normalized });
+        if (buffer.length > JUMP_WINDOW) buffer.shift();
+
+        // The isti'adha/basmalah is never a position anchor.
+        if (!isPreamblePhrase(buffer.map((entry) => entry.normalized))) {
+          const jump = findJumpTarget(buffer);
+          if (jump) {
+            const used = buffer.slice(-jump.used);
+            const target = surahWordsRef.current[jump.start];
+            const view = viewRef.current;
+            if (target && target.ayah >= view.from && target.ayah <= view.to) {
+              const tracker = trackerRef.current;
+              if (tracker?.seekTo(target.key)) {
+                // Re-feed the anchor words at their new place: they were really
+                // recited, so they are revealed and counted, while the passage
+                // between the old cursor and here is not blamed on the reader.
+                tracker.feed(used.map((entry) => entry.raw));
+                jumpBufferRef.current = [];
+                showToast('انتقلنا إلى موضع تلاوتك — تابع');
+                continue;
+              }
+            } else if (target) {
+              // Another page: rebuild the tracker there and resume speaking.
+              jumpBufferRef.current = [];
+              pageAdvanceRef.current = true;
+              pendingSeekRef.current = target.key;
+              pendingTokensRef.current = [
+                ...used.map((entry) => entry.raw),
+                ...tokens.slice(index + 1),
+              ];
+              // Keep the recorded session range sane when the reader restarts
+              // from an earlier passage than the one the session began at.
+              if (target.ayah < sessionStartRef.current) {
+                sessionStartRef.current = target.ayah;
+              }
+              setCursor(0);
+              setSessionStart(target.ayah);
+              const params = new URLSearchParams(
+                searchParamsRef.current.toString(),
+              );
+              params.set('ayah', String(target.ayah));
+              params.delete('session');
+              setSearchParams(params, { replace: true });
+              showToast(
+                `انتقلنا إلى الآية ${arabicNumber(target.ayah)} — تابع التلاوة`,
+              );
+              return;
+            }
+          }
+        }
+
+        const tracker = trackerRef.current;
+        if (!tracker || tracker.isDone()) pendingTokensRef.current.push(raw);
+        else tracker.feed([raw]);
+      }
+    },
+    [findJumpTarget, setSearchParams, showToast],
+  );
+
   const {
     status: speechStatus,
     heard,
@@ -171,21 +293,12 @@ export function Reader() {
   const revealedRef = useRef<Record<string, boolean>>({});
   const ayahCountRef = useRef<Record<number, number>>({});
   const doneSetRef = useRef<Set<number>>(new Set());
-  const toastTimer = useRef<number | null>(null);
   const autoStarted = useRef(false);
   const eventRef = useRef<
     (w: DetectorWord, t: EventType, meta?: TrackerMeta) => void
   >(() => {});
   const doneRef = useRef<() => void>(() => {});
   const finishRef = useRef<() => void>(() => {});
-  const viewRef = useRef({ surah, from, to, hidden });
-  viewRef.current = { surah, from, to, hidden };
-
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 2600);
-  }, []);
 
   useEffect(() => {
     if (phase === 'read') setLastRead(surah, ayahParam);
@@ -255,7 +368,8 @@ export function Reader() {
       setRevealed({});
       setSummary(null);
       setBlockedWord(null);
-      setConfirmation(null);
+      jumpBufferRef.current = [];
+      pendingSeekRef.current = null;
       setCursor(0);
       pausedRef.current = false;
       setPaused(false);
@@ -308,7 +422,8 @@ export function Reader() {
     setPhase('read');
     setPaused(false);
     setBlockedWord(null);
-    setConfirmation(null);
+    jumpBufferRef.current = [];
+    pendingSeekRef.current = null;
     setCursor(0);
   }, [hidden, stopSpeech, surah, to]);
 
@@ -428,18 +543,26 @@ export function Reader() {
       detectMistakes: settings.detectMistakes,
       detectTashkeel: settings.detectTashkeel,
       // Mistakes are shown in red and announced with a tone; they never halt
-      // the session or hold the cursor.
+      // the session, hold the cursor, or ask the reader to confirm.
       dontProgressUntilFixed: false,
-      // Never write a mistake from the browser recogniser into the session
-      // without the reader confirming what was actually said.
-      confirmMistakes: true,
-      onConfirmation: setConfirmation,
+      confirmMistakes: false,
+      // Three consecutive unrecognised words confirm a mistake. The extra word
+      // gives the restart detector a chance to recognise a new starting point
+      // and move there without writing a false error at the old cursor.
+      unknownTolerance: 3,
       onEvent: (w, t, meta) => eventRef.current(w, t, meta),
       onBlocked: (b) => setBlockedWord(b ? lastWordRef.current : null),
       onDone: () => doneRef.current(),
       onCursor: (i) => setCursor(i),
     });
     trackerRef.current = tracker;
+    // A jump to another page stores the word to land on. Seek before feeding
+    // the words the reader already said, so they are counted at their new place.
+    const seekKey = pendingSeekRef.current;
+    if (seekKey) {
+      pendingSeekRef.current = null;
+      tracker.seekTo(seekKey);
+    }
     // A reader who recites through the page boundary already produced the first
     // tokens of this page while the previous tracker was finished; give them to
     // the new tracker now.
@@ -467,12 +590,6 @@ export function Reader() {
     // Session options are captured when the session starts on purpose.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, sessionId, from]);
-
-  // The tracker drops tokens while a confirmation is open. Stop the mic so no
-  // words are lost; the confirmation button restarts it on a user gesture.
-  useEffect(() => {
-    if (confirmation) stopSpeech();
-  }, [confirmation, stopSpeech]);
 
   const wrappedEvent = useCallback(
     (w: DetectorWord, t: EventType, meta?: TrackerMeta) => {
@@ -585,6 +702,7 @@ export function Reader() {
     trackerRef.current?.step();
   };
 
+
   const markTashkeel = () => {
     if (phase !== 'live' || paused || blockedWord) return;
     const word = trackerRef.current?.markTashkeel() ?? null;
@@ -620,16 +738,6 @@ export function Reader() {
     if (isHidden) setSeekWord(key);
     else setHistoryWord(key);
   };
-
-  const resolveConfirmation = useCallback(
-    (choice: ConfirmationChoice) => {
-      trackerRef.current?.resolveConfirmation(choice);
-      if (engineRef.current === 'browser' && phase === 'live' && !pausedRef.current) {
-        startSpeech();
-      }
-    },
-    [phase, startSpeech],
-  );
 
   const retryMic = () => {
     startSpeech();
@@ -836,43 +944,7 @@ export function Reader() {
         </div>
       ) : null}
 
-      {phase === 'live' && confirmation ? (
-        <div className="confirm-banner" role="alertdialog" aria-live="assertive">
-          <span>
-            سمعنا «{confirmation.heard || 'كلمة غير واضحة'}» عند كلمة «
-            {wordsOf(
-              confirmation.word.surah,
-              confirmation.word.ayah,
-            )[confirmation.word.index] ?? ''
-            }». هل قرأتها خطأ؟
-          </span>
-          <div className="banner-actions">
-            <button
-              className="chip-btn"
-              type="button"
-              onClick={() => resolveConfirmation('correct')}
-            >
-              قرأتها صحيحة
-            </button>
-            <button
-              className="chip-btn is-danger"
-              type="button"
-              onClick={() => resolveConfirmation('wrong')}
-            >
-              خطأ
-            </button>
-            <button
-              className="chip-btn"
-              type="button"
-              onClick={() => resolveConfirmation('skip')}
-            >
-              تخطّي
-            </button>
-          </div>
-        </div>
-      ) : null}
-
-      {blockedWord ? (
+      {phase === 'live' && blockedWord ? (
         <div className="block-banner" role="alert">
           <span>
             توقّفنا عند كلمة «{wordsOf(blockedWord.surah, blockedWord.ayah)[blockedWord.index]}»
@@ -1077,8 +1149,12 @@ export function Reader() {
             المحرّك. وإن تعذّر الميكروفون، تضغط «الكلمة التالية» بعد كل كلمة.
           </p>
           <p className="muted small">
-            محرّك المتصفح عامّ وليس مدرّباً على التلاوة، وقد يخطئ في موضعه. إن
-            حدث ذلك فاضغط الكلمة التي وصلت إليها ثم «تابع التتبّع من هذه الكلمة»،
+            الخطأ لا يوقف تلاوتك: تظهر الكلمة بالأحمر مع تنبيه صوتي، ثم تتابع.
+            وإذا بدأت التلاوة من موضع آخر في السورة، ينتقل التتبّع إليه تلقائياً.
+          </p>
+          <p className="muted small">
+            محرّك المتصفح عامّ وليس مدرّباً على التلاوة، وقد يخطئ في موضعه. يمكنك
+            أيضاً الضغط على الكلمة التي وصلت إليها ثم «تابع التتبّع من هذه الكلمة»،
             ولا يُحتسب ذلك خطأً.
           </p>
           {speechBiasing ? (

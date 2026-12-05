@@ -315,6 +315,104 @@ export interface WordMatch {
   score: number;
 }
 
+export interface PhraseHit {
+  /** Index of the first expected word that starts the phrase. */
+  start: number;
+  /** Average match score of the phrase, 0..1. */
+  score: number;
+}
+
+/**
+ * Find every place a short run of heard tokens occurs in a longer expected
+ * word list. Used to notice that the reader has started reciting from another
+ * part of the passage: a pair or triple of words is specific enough to locate,
+ * while a single common word («من»، «الله») would be ambiguous.
+ *
+ * The scan is pessimistic by design — a fuzzy match is only accepted above
+ * `minScore`, and callers are expected to require exactly one hit before moving
+ * the cursor, so a repeated phrase can never teleport the reader at random.
+ */
+export function findPhrase(
+  tokens: string[],
+  expected: string[],
+  minScore = 0.9,
+): PhraseHit[] {
+  if (!tokens.length || tokens.length > expected.length) return [];
+  const hits: PhraseHit[] = [];
+  for (let start = 0; start + tokens.length <= expected.length; start++) {
+    let total = 0;
+    let matched = true;
+    for (let i = 0; i < tokens.length; i++) {
+      const heard = tokens[i];
+      const want = expected[start + i];
+      const score = heard === want ? 1 : wordScore(heard, want);
+      if (score < minScore) {
+        matched = false;
+        break;
+      }
+      total += score;
+    }
+    if (matched) hits.push({ start, score: total / tokens.length });
+  }
+  return hits;
+}
+
+export interface JumpTarget {
+  /** Index in `expected` of the word the reader has started from. */
+  start: number;
+  /** How many heard tokens were used as the anchor (2 or 3). */
+  used: number;
+}
+
+export interface JumpOptions {
+  /** Hits this close to the cursor are normal recitation, not a restart. */
+  near?: number;
+  /** Ignore a “jump” that would move the cursor only a few words. */
+  minDistance?: number;
+  /** A triple tolerates recogniser differences; a pair must be nearly exact. */
+  tripleScore?: number;
+  pairScore?: number;
+}
+
+/**
+ * Decide whether the last few heard tokens mean the reader has restarted from
+ * another passage. A single common word is never enough; two or three words
+ * must match away from the cursor, and a phrase that repeats in the passage
+ * stays ambiguous (return null) rather than teleporting the reader at random.
+ */
+export function findJump(
+  buffer: string[],
+  expected: string[],
+  cursor: number,
+  options: JumpOptions = {},
+): JumpTarget | null {
+  const near = options.near ?? 6;
+  const minDistance = options.minDistance ?? 5;
+  const tripleScore = options.tripleScore ?? 0.9;
+  const pairScore = options.pairScore ?? 0.96;
+  const lengths = buffer.length >= 3 ? [3, 2] : [2];
+  for (const length of lengths) {
+    if (buffer.length < length) continue;
+    const sequence = buffer.slice(-length);
+    const hits = findPhrase(
+      sequence,
+      expected,
+      length >= 3 ? tripleScore : pairScore,
+    );
+    if (!hits.length) continue;
+    // The same words occur where the reader already is: they are continuing
+    // from the cursor, so nothing should move.
+    if (hits.some((hit) => Math.abs(hit.start - cursor) <= near)) return null;
+    // Repeated phrases (e.g. the refrain of Ar-Rahman) are ambiguous: wait for
+    // more context instead of guessing which occurrence was meant.
+    if (hits.length !== 1) continue;
+    const hit = hits[0];
+    if (Math.abs(hit.start - cursor) < minDistance) return null;
+    return { start: hit.start, used: length };
+  }
+  return null;
+}
+
 /**
  * How a run of expected words sounds when the noon rules apply across their
  * boundaries: a final ن becomes م before ب (iqlab), and becomes the first

@@ -81,6 +81,22 @@ function looseSame(heard: string, expected: string): boolean {
   return heard === expected || skeleton(heard) === skeleton(expected);
 }
 
+/**
+ * True when a short run of tokens belongs to the isti'adha/basmalah. The reader
+ * may say it before any passage, and it must never be used as an anchor for a
+ * jump: «بسم الله» would otherwise point at the verse quoting Sulayman's letter.
+ */
+export function isPreamblePhrase(tokens: string[]): boolean {
+  if (!tokens.length) return false;
+  return PREAMBLES.some((sequence) =>
+    sequence.some(
+      (_, start) =>
+        start + tokens.length <= sequence.length &&
+        tokens.every((token, i) => looseSame(token, sequence[start + i])),
+    ),
+  );
+}
+
 export interface TranscriptTrackerConfig {  words: DetectorWord[];
   /** Normalised text of every word, same order and length as `words`. */
   normalized: string[];
@@ -105,6 +121,12 @@ export interface TranscriptTrackerConfig {  words: DetectorWord[];
    * mishear words; with this on, a wrong event is never recorded automatically.
    */
   confirmMistakes?: boolean;
+  /**
+   * How many unrecognised tokens in a row confirm a mistake. The default (2)
+   * keeps the original behaviour; a page that watches for a restart from a new
+   * position passes 3 so the first words of the restart are never recorded.
+   */
+  unknownTolerance?: number;
   /** Receives a pending confirmation, or `null` when it has been resolved. */
   onConfirmation?: (request: ConfirmationRequest | null) => void;
   onEvent: (word: DetectorWord, type: EventType, meta?: TrackerMeta) => void;
@@ -752,8 +774,8 @@ export class TranscriptTracker {
     this.pendingUnknown = { token, count };
     // Hold the first odd token without accusing: it may be half a word, a
     // breath, or a recogniser artefact. Hold mode still stops at the word, but
-    // it records nothing until a second consecutive miss confirms it.
-    if (count < 2) {
+    // it records nothing until enough consecutive misses confirm it.
+    if (count < (this.cfg.unknownTolerance ?? 2)) {
       if (this.cfg.dontProgressUntilFixed) this.setBlocked(true);
       return;
     }

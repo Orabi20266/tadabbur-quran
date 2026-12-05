@@ -33,7 +33,7 @@ import {
   WELCOME,
 } from '../lib/chatLines';
 
-/** مصدر الجواب تغيّر إلى فتاوى العثيمين؛ محادثات المصادر السابقة تُحذف. */
+/** مصدر الجواب تغيّر إلى فتاوى تدبر؛ محادثات المصادر السابقة تُحذف. */
 const STORAGE_KEY = 'tadabbur.ask.v4';
 const LEGACY_KEYS = ['tadabbur.ask.v3', 'tadabbur.ask.v2', 'tadabbur.ask.v1'];
 const MAX_STORED = 8;
@@ -221,7 +221,7 @@ function hadithMeta(hadith: DorarHadith): string {
 
 function Typing() {
   return (
-    <span className="chat-typing" role="status" aria-label="أبحث في فتاوى الشيخ العثيمين">
+    <span className="chat-typing" role="status" aria-label="أبحث في فتاوى تدبر">
       <span />
       <span />
       <span />
@@ -314,6 +314,14 @@ function ExcerptCard({
   );
 }
 
+/** اسم مختصر للكتاب يصلح للشارة الصغيرة، مع إبقاء العنوان الكامل في title. */
+function bookLabel(title?: string): string {
+  const value = (title || '').trim();
+  if (!value) return 'فتوى';
+  if (value.includes('العثيمين')) return 'فتاوى العثيمين';
+  return value;
+}
+
 /**
  * بطاقة مصدر واحد: سؤال الفتوى ونصّها كما ورد في المصنّف، مع بيانات المجلد
  * والباب والصفحات. النصّ يُعرض كما جاء من الخادم، ولا يُقتطع إلا بطول العرض.
@@ -338,7 +346,9 @@ function SourceCard({
   return (
     <li className={`chat-msg is-in chat-item${expanded ? ' is-open' : ''}`}>
       <div className="chat-item-head">
-        <span className="chat-source-badge">مجموع فتاوى العثيمين</span>
+        <span className="chat-source-badge" title={source.source?.book_title}>
+          {bookLabel(source.source?.book_title)}
+        </span>
         <button
           className="chat-mini"
           type="button"
@@ -806,8 +816,8 @@ export function Ask() {
           <BookMarked size={20} />
         </span>
         <span className="chat-id">
-          <strong>فتاوى الشيخ العثيمين</strong>
-          <small>المجلد ٢٧ · {scopeLabel}</small>
+          <strong>فتاوى تدبر</strong>
+          <small>مراجع موثّقة · {scopeLabel}</small>
         </span>
         <span className="chat-head-actions">
           {turns.length ? (
@@ -852,9 +862,8 @@ export function Ask() {
           </div>
         ) : null}
         <p className="chat-notice">
-          الإجابة تُصاغ من فتاوى الشيخ محمد بن صالح العثيمين (المجلد ٢٧) مع
-          ذكر مصادرها، وليست فتوى من عندنا. والمحفوظات القديمة من الدرر تبقى
-          على جهازك.
+          الإجابة تُصاغ من الفتاوى المتاحة في المصادر الموثّقة مع ذكر مصادرها،
+          وليست فتوى من عندنا. والمحفوظات القديمة من الدرر تبقى على جهازك.
         </p>
 
         {turns.length === 0 ? (
@@ -949,7 +958,7 @@ export function Ask() {
         }}
       >
         <label className="sr-only" htmlFor="chat-input">
-          سؤالك لفتاوى الشيخ العثيمين
+          سؤالك لفتاوى تدبر
         </label>
         <div className="chat-field">
           <input

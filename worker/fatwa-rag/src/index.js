@@ -1,9 +1,9 @@
 /**
  * خدمة fatwa-rag على Cloudflare Workers.
  *
- * نسخة خفيفة من مستودع fatwa-rag: تحمل الفتاوى الـ104 المقتطفة من مجموع فتاوى
- * الشيخ العثيمين (المجلد ٢٧) داخل الحزمة، فلا تحتاج اتصالاً بقاعدة البيانات وقت
- * التشغيل. الاسترجاع بالكلمات المفتاحية بعد تطبيع العربية، والإجابة:
+ * نسخة خفيفة من مستودع fatwa-rag: تحمل الفتاوى داخل الحزمة (مجلد العثيمين ٢٧
+ * ومجلد ابن تيمية ١)، فلا تحتاج اتصالاً بقاعدة البيانات وقت التشغيل. الاسترجاع
+ * بالكلمات المفتاحية بعد تطبيع العربية، والإجابة:
  *   - إن وُجد متغيّر GEMINI_API_KEY: تُصاغ إجابة من أقرب الفتاوى (RAG).
  *   - وإلا: يُعاد نصّ أقرب فتوى كما هو مع بقية المصادر (يعمل دون أي مفتاح).
  *
@@ -26,7 +26,7 @@ const SYSTEM_INSTRUCTION = [
   "مهمتك صياغة إجابة واضحة باللغة العربية الفصحى بالاعتماد الحصري على النصوص المرجعية المقدمة.",
   "التزم بالمعنى المنقول دون زيادة أو استنباط أو إفتاء من عندك، ووثّق كل إجابة بذكر المرجع والمجلد ورقم السؤال وأرقام الصفحات.",
   "اكتب نصاً عربياً متصلاً بلا رموز تنسيق: لا تستخدم ** ولا # ولا --- ولا شرطات القوائم، ويمكنك الترقيم (١، ٢، ٣) عند الحاجة فقط.",
-  "إذا لم تجد في النصوص ما يجيب عن السؤال، اعتذر بوضوح وصرّح بعدم توفر إجابة في المصادر المتاحة."
+  "إذا لم تجد في النصوص ما يجيب عن السؤال، فاكتب فقط: لا أدري. ولا تذكر مصادر ولا تضيف شرحاً."
 ].join("\n");
 
 const CORS = {
@@ -74,6 +74,10 @@ const STOPWORDS = new Set([
 /** جذع خفيف: إزالة «ال» التعريف وبعض اللواحق الشائعة. */
 function stem(word) {
   let value = word;
+  // واو/فاء العطف قبل «ال»: «والشفاعة» تصبح «الشفاعة» ثم «شفاعة».
+  if (value.length > 4 && (value.startsWith("وال") || value.startsWith("فال"))) {
+    value = value.slice(1);
+  }
   if (value.length > 4 && value.startsWith("ال")) value = value.slice(2);
   for (const suffix of ["ات", "ون", "ين", "ان", "يه", "ها", "هم", "نا", "كم", "ي", "ه", "ك"]) {
     if (value.length > 4 && value.endsWith(suffix)) {
@@ -253,6 +257,12 @@ function retrieve(question, limit, allowed = null) {
       (candidate) => doc.qset.has(candidate) || doc.sset.has(candidate)
     );
 
+  // البحث داخل كتاب موضوعي مطابق أيسر: كلمة موضوعية واحدة تكفي، لأن نطاق
+  // السؤال مضمون أصلاً. البحث العام يبقى أكثر تشدداً.
+  const relaxed = Boolean(allowed);
+  const minRatio = relaxed ? 0.35 : 0.5;
+  const minMatched = relaxed ? 1 : 2;
+
   const ranked = DOCS.filter((doc) => !allowed || allowed.has(doc.bookKey)).map((doc) => {
     const matchedTokens = baseTokens.filter((token) => coverage(doc, token));
     const matchedWeight = matchedTokens.reduce((sum, token) => sum + idf(token), 0);
@@ -265,10 +275,15 @@ function retrieve(question, limit, allowed = null) {
   })
     .filter((entry) => {
       if (entry.score <= 0) return false;
-      // سؤال من كلمة واحدة: نطلب أن ترد في نصّ سؤال الفتوى أو بابها، لا في
-      // جوابها عرضاً (مثل «الزكاة»).
-      if (baseTokens.length === 1) return coverageInQuestion(entry.doc, baseTokens[0]);
-      return entry.matched >= 2 && entry.ratio >= 0.5;
+      // سؤال من كلمة واحدة: داخل كتاب موضوعي تكفي كلمة نادرة في السؤال أو
+      // الباب أو الجواب؛ وفي البحث العام نطلبها في السؤال أو الباب فقط، لا
+      // في الجواب عرضاً (مثل «الزكاة»).
+      if (baseTokens.length === 1) {
+        return relaxed
+          ? coverage(entry.doc, baseTokens[0])
+          : coverageInQuestion(entry.doc, baseTokens[0]);
+      }
+      return entry.matched >= minMatched && entry.ratio >= minRatio;
     })
     .sort((a, b) => b.score - a.score)
     .slice(0, limit);
@@ -314,8 +329,8 @@ function buildPrompt(question, results) {
     "### القسم الثالث: تعليمات الإجابة",
     "- أجب بالاعتماد الحصري على ما ورد في القسم الثاني فقط.",
     "- يُمنع إضافة أي معلومة أو حكم من خارج القسم الثاني.",
-    "- إن لم يكن فيه إجابة كافية فاكتب: \"لا تتوفر إجابة كافية لهذا السؤال في الفتاوى المسترجعة\".",
-    "- اختم بذكر المرجع والمجلد ورقم السؤال وأرقام الصفحات كما وردت."
+    "- إن لم يكن فيه إجابة كافية فاكتب فقط: \"لا أدري\"، دون مصادر ودون إضافة.",
+    "- إن وجدت الإجابة فاختم بذكر المرجع والمجلد ورقم السؤال وأرقام الصفحات كما وردت."
   ].join("\n");
 }
 
@@ -331,7 +346,12 @@ async function generateWithGemini(env, question, results) {
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
       contents: [{ role: "user", parts: [{ text: buildPrompt(question, results) }] }],
-      generationConfig: { temperature: 0.2 }
+      generationConfig: {
+        temperature: 0.2,
+        maxOutputTokens: 900,
+        // الإجابة استخراج من نصوص جاهزة؛ إيقاف التفكير يقلّل الزمن كثيراً.
+        thinkingConfig: { thinkingBudget: 0 }
+      }
     })
   });
 
@@ -341,6 +361,19 @@ async function generateWithGemini(env, question, results) {
   const data = await response.json();
   const parts = data?.candidates?.[0]?.content?.parts ?? [];
   return parts.map((part) => part.text || "").join("").trim();
+}
+
+const UNKNOWN_ANSWER = "لا أدري";
+
+/** هل الإجابة تعني «لا أعرف»؟ نوحّدها إلى ردّ واحد قصير بلا مصادر. */
+function isUnknownAnswer(text) {
+  const value = String(text || "").trim();
+  if (!value) return true;
+  return (
+    /^لا\s*أ?دري/.test(value) ||
+    /^لا\s*أ?علم/.test(value) ||
+    /لا تتوفر إجابة|لم أجد إجابة|لم يتم العثور/.test(value)
+  );
 }
 
 async function ask(env, body) {
@@ -358,16 +391,10 @@ async function ask(env, body) {
 
   const allowed = allowedBooks(trimmed);
   if (allowed && !allowed.size) {
-    const topics = [...new Set(SCOPED_BOOKS.map((book) => book.volume_title).filter(Boolean))];
-    const hint = topics.length
-      ? `تشمل المصادر المتاحة: ${topics.join("، ")}.`
-      : "لا تتوفر مصادر تغطي هذا الموضوع.";
     return json({
-      answer:
-        `لا يتوفر في المصادر المتاحة جواب لهذا السؤال. ${hint} ` +
-        "جرّب سؤالاً في هذه الموضوعات أو صياغة أخرى.",
+      answer: UNKNOWN_ANSWER,
       sources: [],
-      searchMode: "out-of-scope"
+      searchMode: "no-answer"
     });
   }
 
@@ -376,17 +403,24 @@ async function ask(env, body) {
 
   if (!results.length) {
     return json({
-      answer: "لم يتم العثور على فتاوى مطابقة لهذا السؤال في قاعدة البيانات.",
+      answer: UNKNOWN_ANSWER,
       sources: [],
-      searchMode: "keyword"
+      searchMode: "no-answer"
     });
   }
 
   if (env.GEMINI_API_KEY) {
     try {
-      const answer = await generateWithGemini(env, trimmed, results);
+      const answer = (await generateWithGemini(env, trimmed, results)).trim();
+      if (isUnknownAnswer(answer)) {
+        return json({
+          answer: UNKNOWN_ANSWER,
+          sources: [],
+          searchMode: "no-answer"
+        });
+      }
       return json({
-        answer: answer || results[0].answer,
+        answer,
         sources: results,
         searchMode: "keyword+gemini"
       });

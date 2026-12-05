@@ -191,7 +191,8 @@ if (dryRun) {
   process.exit(0);
 }
 
-fs.writeFileSync(DATA_FILE, `${JSON.stringify(existing, null, 2)}\n`);
+// ملف الفتاوى يبقى مضغوطاً كما كان لتقليل حجم الحزمة، والبيان مقروء.
+fs.writeFileSync(DATA_FILE, JSON.stringify(existing));
 fs.writeFileSync(BOOKS_FILE, `${JSON.stringify(books, null, 2)}\n`);
 
 console.log(`تمّت الإضافة: ${added} جديد، ${updated} محدَّث.`);

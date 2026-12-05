@@ -32,7 +32,7 @@ describe('chatLines', () => {
   });
 
   it('admits when there is no answer instead of inventing one', () => {
-    expect(NO_ANSWER).toBe('لا أدري بامكانك مراجعة من تثق في علمه في هذه المسألة.');
+    expect(NO_ANSWER).toBe('لا أدري');
     expect(NO_ANSWER).toMatch(/^لا أدري/);
     expect(NO_ANSWER).not.toMatch(/الموسوعة|الدرر|فتوى|حكم/);
   });

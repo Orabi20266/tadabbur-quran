@@ -558,6 +558,8 @@ function FatwaTurn({
   const entries = answer.sources;
   const total = entries.length;
   const answerKey = `${turn.id}|answer`;
+  /** لا مصادر: الخادم لم يجد جواباً، والرد المطلوب هو «لا أدري» وحده. */
+  const unknown = total === 0;
 
   return (
     <>
@@ -608,9 +610,9 @@ function FatwaTurn({
           </span>
         </div>
 
-        {total ? null : <p className="chat-note">{NOT_FOUND}</p>}
-
-        <p className="chat-note chat-answer-disclaimer">{DISCLAIMER}</p>
+        {unknown ? null : (
+          <p className="chat-note chat-answer-disclaimer">{DISCLAIMER}</p>
+        )}
       </div>
 
       {total && expanded ? (

@@ -22,7 +22,7 @@ npx wrangler deploy
 ```bash
 npx wrangler secret put GEMINI_API_KEY
 # اختياري:
-npx wrangler secret put GEMINI_CHAT_MODEL   # الافتراضي gemini-2.5-flash
+npx wrangler secret put GEMINI_CHAT_MODEL   # الافتراضي gemini-3.5-flash
 ```
 
 ## المسارات

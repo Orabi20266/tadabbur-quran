@@ -11,6 +11,7 @@ import { Tajweed } from './pages/Tajweed';
 import { HadithPage } from './pages/Hadith';
 import { Tafsir } from './pages/Tafsir';
 import { Ask } from './pages/Ask';
+import { Welcome } from './pages/Welcome';
 import { useApp } from './lib/store';
 
 function useTheme() {
@@ -35,8 +36,40 @@ function Shell() {
   const onboarded = useApp((s) => s.onboarded);
   const { pathname } = useLocation();
 
-  if (!onboarded && pathname !== '/onboarding') {
-    return <Navigate to="/onboarding" replace />;
+  // قبل الإعداد تُعرض صفحة تعريفية عامة على الجذر، مع إتاحة صفحات
+  // المحتوى (الفتاوى والتفسير) للزوار ومحركات البحث.
+  if (!onboarded) {
+    return (
+      <Routes>
+        <Route path="/" element={<Welcome />} />
+        <Route path="/onboarding" element={<Onboarding />} />
+        <Route
+          path="/ask"
+          element={
+            <Layout chat>
+              <Ask />
+            </Layout>
+          }
+        />
+        <Route
+          path="/tafsir"
+          element={
+            <Layout>
+              <Tafsir />
+            </Layout>
+          }
+        />
+        <Route
+          path="/tafsir/:surah/:ayah"
+          element={
+            <Layout>
+              <Tafsir />
+            </Layout>
+          }
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    );
   }
 
   return (

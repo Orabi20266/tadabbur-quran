@@ -4255,3 +4255,241 @@ input[type='range'] {
     width: 100%;
   }
 }
+
+/* ---------- صفحة التعريف (Welcome) ---------- */
+
+.brand-sm {
+  font-size: 16px;
+  padding: 5px 12px;
+}
+
+.welcome {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 28px;
+  padding: 20px 18px calc(32px + env(safe-area-inset-bottom));
+  background:
+    radial-gradient(90% 40% at 50% 0%, var(--accent-soft) 0%, transparent 70%),
+    var(--bg);
+}
+
+.welcome-bar {
+  width: min(100%, 900px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.welcome-main {
+  width: min(100%, 900px);
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+}
+
+.welcome-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  padding-top: 12px;
+}
+
+.welcome-hero h1 {
+  font-size: clamp(26px, 5.2vw, 42px);
+  line-height: 1.28;
+  letter-spacing: -0.01em;
+  max-width: 30ch;
+}
+
+.welcome-lead {
+  font-size: clamp(15px, 2.4vw, 17px);
+  line-height: 1.95;
+  color: var(--text-muted);
+  max-width: 66ch;
+}
+
+.welcome-cta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.welcome-cta .btn {
+  min-height: 46px;
+  padding: 0 20px;
+}
+
+.welcome-note {
+  font-size: 12.5px;
+}
+
+.welcome-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.welcome-section h2 {
+  font-size: clamp(19px, 3vw, 24px);
+  line-height: 1.4;
+}
+
+.welcome-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.welcome-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.welcome-card h3 {
+  font-size: 15.5px;
+}
+
+.welcome-card p {
+  font-size: 13.5px;
+  line-height: 1.8;
+  color: var(--text-muted);
+}
+
+.welcome-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  list-style: none;
+}
+
+.welcome-steps li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+
+.welcome-step-n {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+  font-family: var(--font-quran);
+  font-size: 18px;
+}
+
+.welcome-steps li > span:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.welcome-steps strong {
+  font-size: 14.5px;
+}
+
+.welcome-steps small {
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--text-muted);
+}
+
+.welcome-faq {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.welcome-faq details {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 0 14px;
+}
+
+.welcome-faq summary {
+  cursor: pointer;
+  padding: 13px 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  list-style: none;
+}
+
+.welcome-faq summary::-webkit-details-marker {
+  display: none;
+}
+
+.welcome-faq summary::before {
+  content: '+';
+  display: inline-block;
+  width: 1.1em;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.welcome-faq details[open] summary::before {
+  content: '−';
+}
+
+.welcome-faq p {
+  padding-bottom: 14px;
+  font-size: 13.5px;
+  line-height: 1.85;
+  color: var(--text-muted);
+}
+
+.welcome-books p {
+  font-size: 14px;
+  line-height: 1.9;
+  color: var(--text-muted);
+  max-width: 70ch;
+}
+
+.welcome-books {
+  gap: 14px;
+  padding: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+
+.welcome-foot {
+  width: min(100%, 900px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.welcome-foot nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 13.5px;
+}
+
+.welcome-foot nav a {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.welcome-foot small {
+  font-size: 12.5px;
+}

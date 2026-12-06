@@ -1,2 +1,4 @@
 User-agent: *
 Allow: /
+
+Sitemap: https://tadabbur-quran-elc.pages.dev/sitemap.xml

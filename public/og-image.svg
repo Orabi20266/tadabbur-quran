@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#1e6b4a"/>
+  <circle cx="1080" cy="40" r="250" fill="#2a7a56" opacity="0.55"/>
+  <circle cx="80" cy="620" r="190" fill="#185c40" opacity="0.65"/>
+  <g transform="translate(70,205) scale(0.62)">
+    <rect width="512" height="512" rx="112" fill="#f7f4ec"/>
+    <path d="M256 104c-18 44-44 70-88 88 44 18 70 44 88 88 18-44 44-70 88-88-44-18-70-44-88-88Z" fill="#1e6b4a"/>
+    <path d="M256 232c-11 28-28 45-56 56 28 11 45 28 56 56 11-28 28-45 56-56-28-11-45-28-56-56Z" fill="#1e6b4a" opacity="0.85"/>
+    <circle cx="256" cy="404" r="18" fill="#1e6b4a" opacity="0.7"/>
+  </g>
+  <g direction="rtl" text-anchor="end" font-family="Al Nile, Geeza Pro, sans-serif" fill="#f7f4ec">
+    <text x="1100" y="245" font-size="150" font-weight="700">تدبّر</text>
+    <text x="1100" y="335" font-size="54">رفيق حفظ القرآن الكريم</text>
+    <text x="1100" y="420" font-size="35" fill="#d9e8df">تسميع من الذاكرة • تتبّع الأخطاء • تفسير وفتاوى</text>
+    <text x="1100" y="540" font-size="28" fill="#bcd7c7">يعمل دون اتصال · عربي · مجاني</text>
+  </g>
+</svg>

@@ -98,6 +98,35 @@ function normalizeSource(source) {
   };
 }
 
+/**
+ * بعض ملفات الكتب (متون الفقه، ومجاميع الفتاوى القديمة) لا تحمل سؤالاً
+ * مستقلاً: المقطع عنوان باب أو فصل داخل الجواب. لا نخترع سؤالاً؛ نأخذ
+ * عنواناً موجوداً فعلاً في الملف، بالترتيب:
+ *   1) عنوان داخل metadata (title/question)
+ *   2) اسم الباب/الفصل (metadata.section)
+ *   3) أول سطر من الجواب
+ *   4) نوع المقطع
+ * وهذا العنوان يُستخدم للعرض ولترجيح البحث، وليس نصّ سؤال منسوب للمؤلف.
+ */
+function deriveQuestion(raw) {
+  const candidates = [
+    raw.metadata?.title,
+    raw.metadata?.question,
+    raw.metadata?.section,
+    typeof raw.answer === "string"
+      ? raw.answer.split("\n").map((line) => line.trim()).find(Boolean)
+      : null,
+    raw.type
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    const text = candidate.replace(/\s+/g, " ").trim();
+    if (!text) continue;
+    return text.length > 200 ? `${text.slice(0, 199).trim()}…` : text;
+  }
+  return "";
+}
+
 const firstSource =
   normalizeSource(topMetadata) ||
   normalizeSource(incoming.find((record) => record.source)?.source);
@@ -132,8 +161,12 @@ let updated = 0;
 
 incoming.forEach((raw, index) => {
   if (!raw || typeof raw !== "object") return;
-  if (!raw.question || !raw.answer || !raw.type) {
-    throw new Error(`السجل رقم ${index + 1} ناقص: question و answer و type مطلوبة.`);
+  if (!raw.answer || !raw.type) {
+    throw new Error(`السجل رقم ${index + 1} ناقص: answer و type مطلوبان.`);
+  }
+  const question = deriveQuestion(raw);
+  if (!question) {
+    throw new Error(`السجل رقم ${index + 1} بلا عنوان ولا جواب يصلح للسؤال.`);
   }
   const source = normalizeSource(raw.source) || firstSource;
   let id = raw.id ? String(raw.id) : `${prefix}_q${String(index + 1).padStart(2, "0")}`;
@@ -148,7 +181,7 @@ incoming.forEach((raw, index) => {
     id,
     question_number: raw.question_number ?? null,
     type: raw.type,
-    question: raw.question,
+    question,
     answer: raw.answer,
     footnotes: Array.isArray(raw.footnotes) ? raw.footnotes : [],
     metadata: raw.metadata ?? {},

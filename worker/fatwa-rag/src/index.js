@@ -25,6 +25,8 @@ const SYSTEM_INSTRUCTION = [
   "أنت باحث ومساعد فقهي أمين ومتخصص في عرض الفتاوى الشرعية المسترجعة.",
   "مهمتك صياغة إجابة واضحة باللغة العربية الفصحى بالاعتماد الحصري على النصوص المرجعية المقدمة.",
   "التزم بالمعنى المنقول دون زيادة أو استنباط أو إفتاء من عندك، ووثّق كل إجابة بذكر المرجع والمجلد ورقم السؤال وأرقام الصفحات.",
+  "النصوص قد تكون متوناً فقهية أو أبواباً كاملة، والجواب قد يكون داخل نص الباب لا في عنوانه؛ فاقرأ النص كاملاً واستخرج منه ما يجيب عن السؤال ولو اختلفت صياغة السؤال عن عنوان الباب.",
+  "إذا كان في النصوص ذكر للمسألة أو لبعض أحكامها فأجب منها، ولا تكتب لا أدري إلا إذا لم يكن في النصوص أي ذكر للمسألة.",
   "اكتب نصاً عربياً متصلاً بلا رموز تنسيق: لا تستخدم ** ولا # ولا --- ولا شرطات القوائم، ويمكنك الترقيم (١، ٢، ٣) عند الحاجة فقط.",
   "إذا لم تجد في النصوص ما يجيب عن السؤال، فاكتب فقط: لا أدري. ولا تذكر مصادر ولا تضيف شرحاً."
 ].join("\n");
@@ -68,17 +70,22 @@ const STOPWORDS = new Set([
   "هم", "انا", "نحن", "كان", "يكون", "قد", "لا", "لم", "لن", "او", "ثم", "بل",
   "مع", "بين", "كل", "بعض", "اي", "ايضا", "هناك", "عند", "عندما", "حتى", "اذا",
   "افعل", "يقول", "قال", "شي", "الله", "تعالى", "عز", "وجل",
-  "فضيله", "الشيخ", "العثيمين", "فتوى", "فتاوي"
+  "فضيله", "الشيخ", "العثيمين", "فتوى", "فتاوي",
+  // كلمات عناوين الكتب لا تميّز موضوعاً، فلا تُشترط في المطابقة. أما «حكم»
+  // فليست محذوفة: هي كلمة بنيوية (انظر STRUCTURAL) تدل على طلب الحكم العام،
+  // ووجودها يرشّح افتتاح الكتاب صاحب الموضوع.
+  "كتاب", "باب", "فصل", "مجلد", "جزء", "صفحه"
 ]);
 
 /** جذع خفيف: إزالة «ال» التعريف وبعض اللواحق الشائعة. */
 function stem(word) {
   let value = word;
   // واو/فاء العطف قبل «ال»: «والشفاعة» تصبح «الشفاعة» ثم «شفاعة».
-  if (value.length > 4 && (value.startsWith("وال") || value.startsWith("فال"))) {
+  if (value.length > 3 && (value.startsWith("وال") || value.startsWith("فال"))) {
     value = value.slice(1);
   }
-  if (value.length > 4 && value.startsWith("ال")) value = value.slice(2);
+  // «الحج» و«الدم» أربعة أحرف، فلا بدّ من قبول الطول ٤ أيضاً.
+  if (value.length > 3 && value.startsWith("ال")) value = value.slice(2);
   for (const suffix of ["ات", "ون", "ين", "ان", "يه", "ها", "هم", "نا", "كم", "ي", "ه", "ك"]) {
     if (value.length > 4 && value.endsWith(suffix)) {
       value = value.slice(0, -suffix.length);
@@ -87,6 +94,67 @@ function stem(word) {
   }
   return value;
 }
+
+/**
+ * جذر تقريبي للكلمات العربية: يوحّد صيغ الفعل والاسم والمصدر التي تشترك في
+ * أصل واحد، مثل «شرط/شروط/يشترط/اشتراط» و«بيع/يبيع/مبيع/بيوع».
+ *
+ * هذا ليس جذراً نحوياً دقيقاً، بل مفتاح استرجاع إضافي بوزن أقل من المطابقة
+ * الحرفية، حتى يجد السؤال بصياغة مختلفة النصَّ الذي يحمل المعنى نفسه.
+ */
+function fold(word) {
+  let value = word;
+  // أدوات العطف والجرّ والتعريف.
+  if (
+    value.length > 4 &&
+    (value.startsWith("وال") ||
+      value.startsWith("فال") ||
+      value.startsWith("بال") ||
+      value.startsWith("كال"))
+  ) {
+    value = value.slice(1);
+  }
+  if (value.length > 3 && (value.startsWith("لل") || value.startsWith("ال"))) {
+    value = value.slice(2);
+  } else if (value.length > 4 && (value.startsWith("و") || value.startsWith("ف"))) {
+    value = value.slice(1);
+  }
+  if (value.length > 4 && /^[بكل]/.test(value)) value = value.slice(1);
+
+  // حروف المضارعة والأمر.
+  let verb = false;
+  if (value.length >= 4 && /^[يتأا]/.test(value)) {
+    value = value.slice(1);
+    verb = true;
+  }
+  // وزن افتعل: حذف التاء بعد أوّل حرف أصل («يشترط» → «شرط»).
+  if (verb && value.length >= 3 && value[1] === "ت") {
+    value = value.slice(0, 1) + value.slice(2);
+  }
+  // وزن استفعل.
+  if (verb && value.length >= 4 && value.startsWith("ست")) {
+    value = "س" + value.slice(2);
+  }
+  // أوزان اسمية شائعة: مفعول/تفعيل.
+  if (!verb && value.length >= 4 && /^[مت]/.test(value)) value = value.slice(1);
+
+  if (value.length > 3) value = value.replace(/[اوي]/g, "");
+  value = value.replace(/(.)\1+/g, "$1");
+  for (const suffix of ["ه", "ات", "ون", "ين", "ان", "ها", "هم", "نا", "كم"]) {
+    if (value.length > 3 && value.endsWith(suffix)) {
+      value = value.slice(0, -suffix.length);
+      break;
+    }
+  }
+  return value || word;
+}
+
+/** كلمات بنيوية تدل على طلب الشروط أو الأركان أو الصفة، لا على موضوع بعينه. */
+const STRUCTURAL = new Set([
+  "شروط", "شرط", "اشتراط", "ارك", "ركن", "حكم", "احكام", "صفه", "كيفيه",
+  "واجبات", "واجب", "سنن", "مبطلات", "نواقض", "تعريف", "ماهيه",
+  "اقسام", "انواع", "ضوابط"
+]);
 
 /** مرادفات محدودة تربط صيغ السؤال الشائعة بألفاظ الفتاوى. */
 const SYNONYMS = {
@@ -99,7 +167,34 @@ const SYNONYMS = {
   طريق: ["وسيل", "اسلوب"],
   اسلوب: ["طريق", "وسيل"],
   وجوب: ["حكم", "فرض"],
-  فرض: ["وجوب", "حكم"]
+  فرض: ["وجوب", "حكم"],
+  شروط: ["شرط", "اشتراط", "يشترط"],
+  شرط: ["شروط", "اشتراط", "يشترط"],
+  اشتراط: ["شروط", "شرط"],
+  صحه: ["صحيح", "يصح", "صح"],
+  صحيح: ["صحه", "يصح", "صح"],
+  فساد: ["فاسد", "باطل", "بطلان"],
+  بطلان: ["باطل", "فاسد", "فساد"],
+  فاسد: ["فساد", "باطل", "بطلان"],
+  باطل: ["بطلان", "فاسد", "فساد"],
+  بيع: ["بيوع", "مبيع", "تجار"],
+  بيوع: ["بيع", "تجار"],
+  مبيع: ["بيع"],
+  تجار: ["بيع", "بيوع"],
+  زواج: ["نكاح", "تزوج"],
+  نكاح: ["زواج", "تزوج"],
+  تزوج: ["زواج", "نكاح"],
+  طلاق: ["فراق"],
+  فراق: ["طلاق"],
+  طهاره: ["وضوء", "غسل"],
+  وضوء: ["طهاره"],
+  غسل: ["طهاره"],
+  اتوضا: ["وضوء", "طهاره"],
+  يتوضا: ["وضوء", "طهاره"],
+  توضا: ["وضوء", "طهاره"],
+  حج: ["مناس", "مناسك"],
+  مناس: ["حج"],
+  عمره: ["مناس", "حج"]
 };
 
 function expand(tokens) {
@@ -122,23 +217,62 @@ function sourceKey(source) {
   return `${source?.book_title || ""}||${volume}`;
 }
 
+/**
+ * أقصى طول من الجواب يُفهرس للبحث. الفتاوى الطويلة (مجاميع ابن تيمية) تحوي
+ * آلاف الكلمات، فإذا فُهرست كلها ظهرت مطابقات عارضة لكلمات لا علاقة لها
+ * بموضوع السؤال. نكتفي بصدر النص حيث يرد أصل المسألة وعنوانها.
+ */
+const MAX_INDEXED_ANSWER = 20000;
+
 const DOCS = FATWAS.map((fatwa) => {
   const qTokens = tokenize(fatwa.question);
-  const aTokens = tokenize(fatwa.answer);
-  const secTokens = tokenize(fatwa.metadata?.section || "");
+  const aTokens = tokenize(String(fatwa.answer || "").slice(0, MAX_INDEXED_ANSWER));
+  // عنوان الباب قد يكون مركّباً: «كتاب البيع - باب الشروط في البيع». نفصل
+  // اسم الكتاب عن الباب/الفصل حتى لا تتساوى الكلمة الواردة في اسم الكتاب
+  // فقط مع الكلمة الواردة في موضوع الباب نفسه.
+  const rawSection = String(fatwa.metadata?.section || "");
+  const parts = rawSection.split(" - ");
+  const bookSection = normalize(parts[0] || "");
+  const topicSection = topicSectionOf(parts);
+  const bookTokens = tokenize(bookSection);
+  const topicTokens = topicSection ? tokenize(topicSection) : bookTokens;
   return {
     fatwa,
     bookKey: sourceKey(fatwa.source),
     qNorm: normalize(fatwa.question),
     qset: new Set(qTokens),
     aset: new Set(aTokens),
-    sset: new Set(secTokens)
+    bset: new Set(bookTokens),
+    tset: new Set(topicTokens),
+    fq: new Set(qTokens.map(fold)),
+    fa: new Set(aTokens.map(fold)),
+    fb: new Set(bookTokens.map(fold)),
+    ft: new Set(topicTokens.map(fold)),
+    // افتتاح كتاب كامل («كتاب البيع») أولى بأسئلة الشروط والأركان العامة
+    // من باب فرعي داخل الكتاب، لأنه يحمل التعريف والأحكام الجامعة.
+    isChapterOpening: /^كتاب\s/.test(bookSection) && parts.length === 1,
+    chapterTokens: new Set(
+      tokenize(bookSection.replace(/^كتاب\s+/, ""))
+    )
   };
 });
 
+function topicSectionOf(parts) {
+  return parts.length > 1 ? normalize(parts.slice(1).join(" - ")) : "";
+}
+
 const DOC_FREQ = new Map();
 for (const doc of DOCS) {
-  const seen = new Set([...doc.qset, ...doc.aset, ...doc.sset]);
+  const seen = new Set([
+    ...doc.qset,
+    ...doc.aset,
+    ...doc.bset,
+    ...doc.tset,
+    ...doc.fq,
+    ...doc.fa,
+    ...doc.fb,
+    ...doc.ft
+  ]);
   for (const token of seen) {
     DOC_FREQ.set(token, (DOC_FREQ.get(token) || 0) + 1);
   }
@@ -148,17 +282,54 @@ const idf = (token) =>
   Math.log((DOCS.length + 1) / ((DOC_FREQ.get(token) || 0) + 0.5));
 
 function scoreDoc(baseTokens, expandedTokens, queryNorm, doc) {
+  const baseFolded = baseTokens.map(fold);
   let score = 0;
   for (const token of expandedTokens) {
+    // كلمة «شروط» في سؤال «شروط البيع» تحدد نوع المطلوب لا موضوعه، فلا
+    // تنافس كلمة «البيع» التي تحدد الباب. والعكس في الأسئلة الموضوعية.
+    const tokenWeight = STRUCTURAL.has(token) ? 0.6 : 1.15;
     let weight = 0;
     if (doc.qset.has(token)) weight += 5;
-    if (doc.sset.has(token)) weight += 4;
+    if (doc.tset.has(token)) weight += 4;
+    // اسم الكتاب يرجّح الكتاب كله، لكنه أضعف من موضوع الباب نفسه.
+    if (doc.bset.has(token)) weight += 2;
     if (doc.aset.has(token)) weight += 1;
-    if (weight) score += weight * idf(token);
+    if (weight) {
+      score += weight * idf(token) * tokenWeight;
+      continue;
+    }
+
+    // لم تُطابق الصيغة الحرفية: جرّب الجذر التقريبي بوزن أقل.
+    const root = fold(token);
+    if (doc.fq.has(root)) weight += 3;
+    if (doc.ft.has(root)) weight += 2.5;
+    if (doc.fb.has(root)) weight += 1.5;
+    if (doc.fa.has(root)) weight += 1;
+    if (weight) score += weight * idf(root) * tokenWeight;
   }
+
   // مكافأة تطابق كل كلمات السؤال الأساسية في السؤال أو الباب.
-  if (baseTokens.length && baseTokens.every((t) => doc.qset.has(t) || doc.sset.has(t))) {
+  if (baseFolded.length && baseFolded.every((t) => doc.fq.has(t) || doc.ft.has(t))) {
     score += 2;
+  }
+  // سؤال بنيوي عن كتاب بعينه («شروط الصيام»): افتتاح الكتاب جزء من الجواب
+  // حتى لو لم يرد لفظ «شروط» في متنه.
+  if (
+    baseTokens.some((token) => STRUCTURAL.has(token)) &&
+    doc.isChapterOpening &&
+    baseTokens.some(
+      (token) =>
+        !STRUCTURAL.has(token) &&
+        (doc.chapterTokens.has(token) ||
+          doc.chapterTokens.has(fold(token)) ||
+          (SYNONYMS[token] || []).some(
+            (synonym) =>
+              doc.chapterTokens.has(synonym) ||
+              doc.chapterTokens.has(fold(synonym))
+          ))
+    )
+  ) {
+    score += 12;
   }
   // مكافأة المطابقة شبه الحرفية للسؤال.
   if (queryNorm && queryNorm.length > 8 && doc.qNorm.includes(queryNorm)) {
@@ -243,53 +414,179 @@ function retrieve(question, limit, allowed = null) {
   if (!baseTokens.length) return [];
   if (allowed && !allowed.size) return [];
   const expandedTokens = expand(baseTokens);
+  const structural = baseTokens.filter((token) => STRUCTURAL.has(token));
+  const subject = baseTokens.filter((token) => !STRUCTURAL.has(token));
 
   // تغطية السؤال: وزن كلمات المستخدم بندرتها (IDF) لا بعددها فقط، حتى لا
-  // يُجاب سؤال خارج نطاق المجلد لمجرد تطابق كلمة عامة مثل «حكم». الكلمة النادرة
+  // يُجاب سؤال خارج نطاق المجلد لمجرد تطابق كلمة عامة. الكلمة النادرة
   // غير الموجودة في الفتاوى وزنها مرتفع، فتهبط التغطية ويُرفض السؤال.
-  const totalWeight = baseTokens.reduce((sum, token) => sum + idf(token), 0) || 1;
+  // الكلمات البنيوية («حكم»، «شروط») تحدد نوع المطلوب لا موضوعه، فلا تُحسب
+  // في شرط التغطية؛ وإلا رُفض «ما حكم الربا؟» لأن لفظ «حكم» لا يرد في باب
+  // الربا. الموضوع هو ما يجب أن يُطابق.
+  const topicTokens = subject.length ? subject : baseTokens;
+  const topicWeight = topicTokens.reduce((sum, token) => sum + idf(token), 0) || 1;
+
+  const candidatesOf = (token) => [token, ...(SYNONYMS[token] || [])];
+
+  /** مطابقة حرفية (أو مرادف) في السؤال أو اسم الكتاب أو الباب أو الجواب. */
   const coverage = (doc, token) =>
-    [token, ...(SYNONYMS[token] || [])].some(
-      (candidate) => doc.qset.has(candidate) || doc.sset.has(candidate) || doc.aset.has(candidate)
+    candidatesOf(token).some(
+      (candidate) =>
+        doc.qset.has(candidate) ||
+        doc.tset.has(candidate) ||
+        doc.bset.has(candidate) ||
+        doc.aset.has(candidate)
     );
+
+  /** مطابقة حرفية في السؤال أو عنوان الباب فقط. */
   const coverageInQuestion = (doc, token) =>
-    [token, ...(SYNONYMS[token] || [])].some(
-      (candidate) => doc.qset.has(candidate) || doc.sset.has(candidate)
+    candidatesOf(token).some(
+      (candidate) =>
+        doc.qset.has(candidate) || doc.tset.has(candidate) || doc.bset.has(candidate)
+    );
+
+  /** مطابقة الجذر التقريبي في أي حقل. */
+  const coverageByRoot = (doc, token) => {
+    const root = fold(token);
+    if (doc.fq.has(root) || doc.ft.has(root) || doc.fb.has(root) || doc.fa.has(root)) {
+      return true;
+    }
+    return (SYNONYMS[token] || []).some((synonym) => {
+      const synonymRoot = fold(synonym);
+      return (
+        doc.fq.has(synonymRoot) ||
+        doc.ft.has(synonymRoot) ||
+        doc.fb.has(synonymRoot) ||
+        doc.fa.has(synonymRoot)
+      );
+    });
+  };
+
+  /** افتتاح كتاب يطابق موضوع السؤال: يدخل ولو طابق كلمة واحدة. */
+  const isOpeningForSubject = (doc) =>
+    structural.length > 0 &&
+    doc.isChapterOpening &&
+    subject.some(
+      (token) =>
+        doc.chapterTokens.has(token) ||
+        doc.chapterTokens.has(fold(token)) ||
+        (SYNONYMS[token] || []).some(
+          (synonym) =>
+            doc.chapterTokens.has(synonym) || doc.chapterTokens.has(fold(synonym))
+        )
     );
 
   // البحث داخل كتاب موضوعي مطابق أيسر: كلمة موضوعية واحدة تكفي، لأن نطاق
-  // السؤال مضمون أصلاً. البحث العام يبقى أكثر تشدداً.
-  const relaxed = Boolean(allowed);
+  // السؤال مضمون أصلاً. البحث العام يبقى أكثر تشدداً. لكنّ `allowed` يعود
+  // بمجموعة الكتب العامة أيضاً حين لا يطابق السؤال أي كتاب موضوعي، وتلك
+  // ليست تضييقاً بل بحثاً عاماً يجب أن يبقى مشدّداً.
+  const generalOnly =
+    !allowed ||
+    (allowed.size === UNSCOPED_KEYS.size &&
+      [...UNSCOPED_KEYS].every((key) => allowed.has(key)));
+  const relaxed = Boolean(allowed) && !generalOnly;
   const minRatio = relaxed ? 0.35 : 0.5;
   const minMatched = relaxed ? 1 : 2;
 
-  const ranked = DOCS.filter((doc) => !allowed || allowed.has(doc.bookKey)).map((doc) => {
-    const matchedTokens = baseTokens.filter((token) => coverage(doc, token));
-    const matchedWeight = matchedTokens.reduce((sum, token) => sum + idf(token), 0);
-    return {
-      doc,
-      matched: matchedTokens.length,
-      ratio: matchedWeight / totalWeight,
-      score: scoreDoc(baseTokens, expandedTokens, queryNorm, doc)
-    };
-  })
+  const ranked = DOCS.filter((doc) => !allowed || allowed.has(doc.bookKey))
+    .map((doc) => {
+      const matchedTopic = topicTokens.filter(
+        (token) => coverage(doc, token) || coverageByRoot(doc, token)
+      );
+      const surfaceTopic = topicTokens.filter((token) => coverage(doc, token));
+      const matchedWeight = matchedTopic.reduce((sum, token) => sum + idf(token), 0);
+      return {
+        doc,
+        topicMatched: matchedTopic.length,
+        topicSurface: surfaceTopic.length,
+        topicRatio: matchedWeight / topicWeight,
+        score: scoreDoc(baseTokens, expandedTokens, queryNorm, doc)
+      };
+    })
     .filter((entry) => {
       if (entry.score <= 0) return false;
+
       // سؤال من كلمة واحدة: داخل كتاب موضوعي تكفي كلمة نادرة في السؤال أو
       // الباب أو الجواب؛ وفي البحث العام نطلبها في السؤال أو الباب فقط، لا
       // في الجواب عرضاً (مثل «الزكاة»).
       if (baseTokens.length === 1) {
-        return relaxed
-          ? coverage(entry.doc, baseTokens[0])
-          : coverageInQuestion(entry.doc, baseTokens[0]);
+        const token = baseTokens[0];
+        if (relaxed) return coverage(entry.doc, token) || coverageByRoot(entry.doc, token);
+        return (
+          coverageInQuestion(entry.doc, token) ||
+          entry.doc.fq.has(fold(token)) ||
+          entry.doc.ft.has(fold(token))
+        );
       }
-      return entry.matched >= minMatched && entry.ratio >= minRatio;
+
+      if (relaxed) {
+        return entry.topicMatched >= Math.min(minMatched, topicTokens.length) &&
+          entry.topicRatio >= minRatio;
+      }
+
+      // البحث العام: لا نكتفي بمطابقة الجذر وحدها، فكثير من الكلمات القصيرة
+      // تتشابه جذورها بلا علاقة («زيت» و«زيتون» في متن طويل). لا بدّ من
+      // كلمة حرفية واحدة على الأقل، مع بقاء التغطية المطلوبة.
+      if (
+        entry.topicMatched >= Math.min(minMatched, topicTokens.length) &&
+        entry.topicRatio >= minRatio &&
+        entry.topicSurface >= 1
+      ) {
+        return true;
+      }
+
+      // استثناء الأسئلة البنيوية: «شروط الصيام» أو «أركان الصلاة» قد لا يرد
+      // لفظ «شروط/أركان» في افتتاح الكتاب، لكن الافتتاح هو موضع الجواب.
+      return isOpeningForSubject(entry.doc);
     })
     .sort((a, b) => b.score - a.score)
     .slice(0, limit);
 
   return ranked.map((entry) => formatResult(entry.doc.fatwa, entry.score));
 }
+
+/**
+ * اختيار نصّ الاحتياط حين لا تتوفر صياغة Gemini. أكثرُ النتائج تطابقاً قد
+ * يكون باباً في «الشروط في البيع» أي الشروط التعاقدية، بينما سؤال «شروط
+ * البيع» يريد شروط صحة العقد الواردة في افتتاح كتاب البيع. في هذه الحالة
+ * نقدّم الافتتاح، وإلا نُبقي النتيجة الأولى كما هي.
+ */
+function pickFallback(results, question) {
+  if (!results.length) return null;
+  const qTokens = tokenize(question);
+  const qNorm = normalize(question);
+  const asksStipulations =
+    (qTokens.includes("شروط") || qTokens.includes("شرط")) &&
+    !qNorm.includes("الشروط في");
+  if (!asksStipulations) return results[0];
+
+  const top = results[0];
+  const topSection = normalize(top.metadata?.section || "");
+  if (!topSection.includes("باب الشروط في")) return top;
+
+  const subjectTokens = qTokens.filter((token) => !STRUCTURAL.has(token));
+  const opening = results.find((result) => {
+    const section = String(result.metadata?.section || "");
+    if (!/^كتاب\s/.test(normalize(section)) || section.includes(" - ")) return false;
+    const chapterTokens = tokenize(
+      normalize(section).replace(/^كتاب\s+/, "")
+    );
+    return subjectTokens.some(
+      (token) =>
+        chapterTokens.includes(token) ||
+        chapterTokens.includes(fold(token)) ||
+        (SYNONYMS[token] || []).some(
+          (synonym) =>
+            chapterTokens.includes(synonym) ||
+            chapterTokens.includes(fold(synonym))
+        )
+    );
+  });
+  return opening || top;
+}
+
+// تُصدَّر للاختبارات ولمن أراد إعادة استخدام المطابقة خارج العامل.
+export { allowedBooks, fold, normalize, pickFallback, retrieve, tokenize };
 
 // ---------------------------------------------------------------------------
 // صياغة الإجابة (Gemini اختياري)
@@ -329,6 +626,7 @@ function buildPrompt(question, results) {
     "### القسم الثالث: تعليمات الإجابة",
     "- أجب بالاعتماد الحصري على ما ورد في القسم الثاني فقط.",
     "- يُمنع إضافة أي معلومة أو حكم من خارج القسم الثاني.",
+    "- قد يكون الجواب داخل نص الباب أو الفصل لا في عنوانه؛ فاقرأ النصوص كلها واستخرج ما يجيب عن السؤال ولو اختلفت صياغته.",
     "- إن لم يكن فيه إجابة كافية فاكتب فقط: \"لا أدري\"، دون مصادر ودون إضافة.",
     "- إن وجدت الإجابة فاختم بذكر المرجع والمجلد ورقم السؤال وأرقام الصفحات كما وردت."
   ].join("\n");
@@ -430,9 +728,14 @@ async function ask(env, body) {
     }
   }
 
+  const fallback = pickFallback(results, trimmed) || results[0];
+  const ordered =
+    fallback === results[0]
+      ? results
+      : [fallback, ...results.filter((result) => result.id !== fallback.id)];
   return json({
-    answer: results[0].answer,
-    sources: results,
+    answer: fallback.answer,
+    sources: ordered,
     searchMode: "keyword"
   });
 }

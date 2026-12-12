@@ -56,6 +56,7 @@ describe('fatwaRag client', () => {
     expect(JSON.parse(String(init.body))).toEqual({
       question: 'ما حكم الدعوة؟',
       limit: 6,
+      scholar: 'general',
     });
     expect(result.query).toBe('ما حكم الدعوة؟');
     expect(result.answer).toBe('قال الشيخ رحمه الله: …');
@@ -68,6 +69,24 @@ describe('fatwaRag client', () => {
   it('keeps questions within the server limit', () => {
     expect(fatwaQuery('أ'.repeat(1200))).toHaveLength(1000);
     expect(fatwaQuery('  سؤال  ')).toBe('سؤال');
+  });
+
+  it('forwards the chosen scholar to the service', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ answer: '…', sources: [] }), {
+        status: 200,
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('VITE_FATWA_API_URL', 'https://fatwa.example');
+
+    await askFatwaRag('ما حكم التوسل؟', { scholar: 'ibn-taymiyyah' });
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(JSON.parse(String(init.body)).scholar).toBe('ibn-taymiyyah');
   });
 
   it('refuses an empty question without calling the network', async () => {

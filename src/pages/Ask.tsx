@@ -13,8 +13,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { arabicNumber } from '../lib/quran';
-import { askFatwaRag, FatwaError, fatwaSourceUrl, sourceMeta } from '../lib/fatwaRag';
-import type { FatwaAnswerSet, FatwaSource } from '../lib/fatwaRag';
+import { askFatwaRag, FatwaError, fatwaSourceUrl, SCHOLARS, sourceMeta } from '../lib/fatwaRag';
+import type { FatwaAnswerSet, FatwaSource, ScholarKey } from '../lib/fatwaRag';
 import { collectResults } from '../lib/dorar';
 import type { DorarAnswer, DorarHadith, DorarItem } from '../lib/dorar';
 import { getCachedAnswer, offlineAnswers } from '../lib/dorarOffline';
@@ -35,6 +35,8 @@ import {
 
 /** مصدر الجواب تغيّر إلى فتاوى تدبر؛ محادثات المصادر السابقة تُحذف. */
 const STORAGE_KEY = 'tadabbur.ask.v4';
+/** العالم المختار في قائمة «اسأل» يبقى محفوظاً بين الجلسات. */
+const SCHOLAR_KEY = 'tadabbur.ask.scholar';
 const LEGACY_KEYS = ['tadabbur.ask.v3', 'tadabbur.ask.v2', 'tadabbur.ask.v1'];
 const MAX_STORED = 8;
 /** ما يُحفظ من كل جواب في localStorage. */
@@ -56,6 +58,8 @@ interface Turn {
   dorar?: DorarAnswer;
   /** الإجابة جاءت من المحفوظات لا من الشبكة. */
   cached?: boolean;
+  /** العالم المختار عند السؤال، ليبقى مع إعادة المحاولة. */
+  scholar?: ScholarKey;
   error?: string;
 }
 
@@ -109,6 +113,19 @@ function newId(): string {
     return crypto.randomUUID();
   }
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+/** العالم المحفوظ من جلسة سابقة، أو «تدبر» العام افتراضاً. */
+function loadScholar(): ScholarKey {
+  try {
+    const saved = localStorage.getItem(SCHOLAR_KEY);
+    if (saved && SCHOLARS.some((option) => option.key === saved)) {
+      return saved as ScholarKey;
+    }
+  } catch {
+    /* التخزين قد يكون معطّلاً أو ممتلئاً */
+  }
+  return 'general';
 }
 
 function isFatwaSource(value: unknown): value is FatwaSource {
@@ -646,6 +663,7 @@ export function Ask() {
   const [openTurns, setOpenTurns] = useState<Set<string>>(new Set());
   const [openItems, setOpenItems] = useState<Set<string>>(new Set());
   const [copied, setCopied] = useState<string | null>(null);
+  const [scholar, setScholar] = useState<ScholarKey>(loadScholar);
   const wallRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
@@ -661,6 +679,14 @@ export function Ask() {
     saveTurns(turns);
   }, [turns]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(SCHOLAR_KEY, scholar);
+    } catch {
+      /* التخزين قد يكون معطّلاً أو ممتلئاً */
+    }
+  }, [scholar]);
+
   const busy = turns.some((turn) => turn.status === 'pending');
 
   // المحادثة تُفتح على آخر رسالة، كما في تطبيقات الدردشة.
@@ -670,12 +696,15 @@ export function Ask() {
     wall.scrollTop = wall.scrollHeight;
   }, [turns, openTurns, openItems]);
 
-  const run = useCallback(async (id: string, question: string) => {
+  const run = useCallback(async (id: string, question: string, chosen: ScholarKey) => {
     const controller = new AbortController();
     // توليد الإجابة يستغرق وقتاً أطول من البحث: نمهله دقيقة كاملة.
     const timer = window.setTimeout(() => controller.abort(), 60000);
     try {
-      const answer = await askFatwaRag(question, controller.signal);
+      const answer = await askFatwaRag(question, {
+        signal: controller.signal,
+        scholar: chosen,
+      });
       if (!mountedRef.current) return;
       setTurns((prev) =>
         prev.map((turn) =>
@@ -723,13 +752,13 @@ export function Ask() {
       setTurns((prev) =>
         [
           ...prev,
-          { id, question, at: Date.now(), status: 'pending' as const },
+          { id, question, at: Date.now(), status: 'pending' as const, scholar },
         ].slice(-MAX_STORED),
       );
-      void run(id, question);
+      void run(id, question, scholar);
       inputRef.current?.focus();
     },
-    [busy, run],
+    [busy, run, scholar],
   );
 
   const retry = useCallback(
@@ -742,7 +771,7 @@ export function Ask() {
             : item,
         ),
       );
-      void run(turn.id, turn.question);
+      void run(turn.id, turn.question, turn.scholar ?? 'general');
     },
     [busy, run],
   );
@@ -836,6 +865,27 @@ export function Ask() {
           ) : null}
         </span>
       </header>
+
+      <div className="chat-scholar">
+        <label className="chat-scholar-label" htmlFor="chat-scholar">
+          اسأل
+        </label>
+        <div className="chat-select">
+          <select
+            id="chat-scholar"
+            value={scholar}
+            onChange={(event) => setScholar(event.target.value as ScholarKey)}
+            aria-label="اختر العالم الذي تُطلب الإجابة من كتبه"
+          >
+            {SCHOLARS.map((option) => (
+              <option key={option.key} value={option.key}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={16} className="chat-select-caret" aria-hidden />
+        </div>
+      </div>
 
       <div className="chat-wall" ref={wallRef}>
         <p className="chat-day" aria-hidden>

@@ -5,10 +5,32 @@
  * في مجموعة كتب: مجموع فتاوى العثيمين، ومجموع فتاوى ابن تيمية، وزاد المستقنع،
  * ويعيد إجابة مسنودة إلى مصادرها.
  *
- * الواجهة: `POST {العنوان}/api/ask` بجسم `{question, limit}` وردّ
+ * الواجهة: `POST {العنوان}/api/ask` بجسم `{question, limit, scholar}` وردّ
  * `{answer, sources[], searchMode}`. لا يُبنى أي رابط للموقع من طرفنا:
  * كل نصّ يعود من الخادم يُعرض كما جاء، ومعه مصدره.
  */
+
+/** العالم الذي تُطلب الإجابة من كتبه. «تدبر» عام بلا تقييد. */
+export type ScholarKey =
+  | 'general'
+  | 'ibn-uthaymeen'
+  | 'ibn-taymiyyah'
+  | 'albani'
+  | 'ibn-baz';
+
+export interface ScholarOption {
+  key: ScholarKey;
+  label: string;
+}
+
+/** خيارات قائمة «اسأل»، بالترتيب المعروض للمستخدم. */
+export const SCHOLARS: ScholarOption[] = [
+  { key: 'general', label: 'تدبر' },
+  { key: 'ibn-uthaymeen', label: 'ابن عثيمين' },
+  { key: 'ibn-taymiyyah', label: 'شيخ الاسلام ابن تيمية' },
+  { key: 'albani', label: 'الألباني' },
+  { key: 'ibn-baz', label: 'ابن باز' },
+];
 
 /** مرجع فتوى واحدة كما يعيدها الخادم (كتاب ومجلد وباب). */
 export interface FatwaSource {
@@ -152,15 +174,22 @@ interface AskPayload {
   sources?: unknown;
 }
 
+/** خيارات طلب الإجابة: الإلغاء والعالم المختار. */
+export interface AskOptions {
+  signal?: AbortSignal;
+  scholar?: ScholarKey;
+}
+
 /**
  * يسأل خدمة fatwa-rag ويعيد الإجابة مع مصادرها.
  *
  * غياب المصادر ليس خطأً: الإجابة نفسها تقول إن لم يجد شيئاً، ويعرض التطبيق
- * ذلك صراحةً بدل اختلاق نتيجة.
+ * ذلك صراحةً بدل اختلاق نتيجة. `scholar` يضيّق البحث على كتب عالم واحد،
+ * و«general» يبحث في كل الكتب.
  */
 export async function askFatwaRag(
   question: string,
-  signal?: AbortSignal,
+  options: AskOptions = {},
 ): Promise<FatwaAnswerSet> {
   const query = fatwaQuery(question);
   if (query.length < 2) throw new FatwaError('query-too-short');
@@ -176,8 +205,12 @@ export async function askFatwaRag(
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      body: JSON.stringify({ question: query, limit: MAX_SOURCES }),
-      signal,
+      body: JSON.stringify({
+        question: query,
+        limit: MAX_SOURCES,
+        scholar: options.scholar ?? 'general',
+      }),
+      signal: options.signal,
     });
   } catch (error) {
     if ((error as Error).name === 'AbortError') throw error;

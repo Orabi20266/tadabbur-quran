@@ -6,6 +6,7 @@
  *   node scripts/add-book.mjs path/to/book.json
  *   node scripts/add-book.mjs path/to/book.json --prefix=vol1
  *   node scripts/add-book.mjs path/to/book.json --scope-roots="دع,امر,معروف"
+ *   node scripts/add-book.mjs path/to/book.json --scholar=ibn-uthaymeen
  *   node scripts/add-book.mjs path/to/book.json --replace-book
  *   node scripts/add-book.mjs path/to/book.json --dry-run
  *
@@ -110,6 +111,8 @@ function normalizeSource(source) {
  */
 function deriveQuestion(raw) {
   const candidates = [
+    // السؤال الأصلي إن كان الملف يحمله؛ لا يُستبدل بعنوان الباب.
+    raw.question,
     raw.metadata?.title,
     raw.metadata?.question,
     raw.metadata?.section,
@@ -143,6 +146,14 @@ const prefix = flags.has("prefix")
 
 const replaceBook = Boolean(flags.get("replace-book"));
 const dryRun = Boolean(flags.get("dry-run"));
+/** العالم صاحب الكتاب: يُستخدم لتصفية الإجابات في واجهة المحادثة. */
+const scholar = flags.has("scholar") ? String(flags.get("scholar")).trim() : null;
+
+// ملفات قديمة قد تنقصها بيانات المؤلف؛ نكملها من الكتاب المسجّل نفسه.
+const knownAuthor = books.find(
+  (book) => bookKey(book) === bookKey(firstSource)
+)?.author;
+if (!firstSource.author && knownAuthor) firstSource.author = knownAuthor;
 
 const byId = new Map(existing.map((record) => [record.id, record]));
 const sourceOf = (record) => bookKey(record.source);
@@ -210,7 +221,8 @@ const bookEntry = {
   author: firstSource.author ?? existingBook?.author ?? null,
   volume: firstSource.volume ?? existingBook?.volume ?? null,
   volume_title: firstSource.volume_title ?? existingBook?.volume_title ?? null,
-  scope_roots: scopeRoots ?? existingBook?.scope_roots ?? []
+  scope_roots: scopeRoots ?? existingBook?.scope_roots ?? [],
+  scholar: scholar ?? existingBook?.scholar ?? null
 };
 if (existingBook) Object.assign(existingBook, bookEntry);
 else books.push(bookEntry);

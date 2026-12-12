@@ -11,8 +11,11 @@
  *   GET  /health
  *   GET  /api/fatwas?page=&limit=&type=&section=
  *   GET  /api/fatwas/:id
- *   GET  /api/search?q=&limit=
- *   POST /api/ask   {question, limit}
+ *   GET  /api/search?q=&limit=&scholar=
+ *   POST /api/ask   {question, limit, scholar}
+ *
+ * `scholar` اختياري: `general` (أو غيابه) يبحث في كل الكتب، وأي مفتاح عالم
+ * (`ibn-uthaymeen`, `ibn-taymiyyah`, `albani`, `ibn-baz`) يحصر البحث في كتبه.
  */
 
 import FATWAS from "../data/fatwas.json";
@@ -391,24 +394,74 @@ for (const doc of DOCS) {
 }
 
 /**
- * مفاتيح الكتب المسموح البحث فيها لهذا السؤال، أو `null` إن كان البحث مفتوحاً
- * لكل الكتب. مجموعة فارغة تعني: السؤال خارج نطاق كل المصادر المتاحة.
+ * العالم صاحب الكتاب: `data/books.json` يحمل لكل كتاب حقلاً `scholar`.
+ * اختيار العالم في المحادثة يضيّق البحث على كتبه وحدها؛ و«تدبر» بلا تقييد.
+ * عالم لا كتب له بعد (كالألباني وابن باز) يعيد «لا أدري» بلا مصادر، ولا
+ * نبحث له في كتب غيره.
  */
-function allowedBooks(question) {
-  if (!SCOPED_BOOKS.length) return null;
+const SCHOLAR_BOOK_KEYS = new Map();
+for (const book of BOOKS) {
+  const scholar = typeof book.scholar === "string" ? book.scholar.trim() : "";
+  if (!scholar) continue;
+  if (!SCHOLAR_BOOK_KEYS.has(scholar)) SCHOLAR_BOOK_KEYS.set(scholar, new Set());
+  SCHOLAR_BOOK_KEYS.get(scholar).add(sourceKey(book));
+}
+
+/**
+ * مفاتيح كتب العالم المختار، أو `null` إن كان الاختيار عاماً بلا تقييد.
+ * مجموعة فارغة تعني أن العالم ليس له كتاب في المكتبة بعد.
+ */
+function scholarBookKeys(value) {
+  if (typeof value !== "string") return null;
+  const key = value.trim().toLowerCase();
+  if (!key || key === "general" || key === "tadabbur") return null;
+  return SCHOLAR_BOOK_KEYS.get(key) || new Set();
+}
+
+/**
+ * نطاق الكتب لسؤال ما: `allowed` مفاتيح البحث، و`relaxed` هل نكتفي بتغطية
+ * أخفّ لأن السؤال وقع داخل كتاب موضوعي مطابق.
+ */
+function scopeInfo(question) {
+  if (!SCOPED_BOOKS.length) return { allowed: null, relaxed: false };
   const tokens = tokenize(question);
-  if (!tokens.length) return new Set();
+  if (!tokens.length) return { allowed: new Set(), relaxed: false };
 
   const matched = SCOPED_BOOKS.filter((book) =>
     book.scope_roots.some((root) => tokens.some((token) => token.includes(root)))
   ).map(sourceKey);
 
-  if (matched.length) return new Set([...matched, ...UNSCOPED_KEYS]);
-  if (UNSCOPED_KEYS.size) return new Set(UNSCOPED_KEYS);
-  return new Set();
+  if (matched.length) {
+    return { allowed: new Set([...matched, ...UNSCOPED_KEYS]), relaxed: true };
+  }
+  return { allowed: new Set(UNSCOPED_KEYS), relaxed: false };
 }
 
-function retrieve(question, limit, allowed = null) {
+function allowedBooks(question) {
+  return scopeInfo(question).allowed;
+}
+
+/**
+ * تضييق نطاق السؤال على كتب العالم المختار. التخفيف لا يبقى إلا إذا كان
+ * أحد الكتب الموضوعية المطابقة للسؤال من كتب العالم نفسه؛ وإلا صار البحث
+ * مشدّداً حتى لا نجيب من كتاب لا يخصّ موضوع السؤال.
+ */
+function restrictToScholar(scope, keys) {
+  if (!keys) return scope;
+  const allowed =
+    scope.allowed === null
+      ? new Set(keys)
+      : new Set([...scope.allowed].filter((key) => keys.has(key)));
+  const matchedTopic = scope.allowed
+    ? [...scope.allowed].filter((key) => !UNSCOPED_KEYS.has(key))
+    : [];
+  return {
+    allowed,
+    relaxed: scope.relaxed && matchedTopic.some((key) => keys.has(key))
+  };
+}
+
+function retrieve(question, limit, allowed = null, relaxedOverride = null) {
   const queryNorm = normalize(question);
   const baseTokens = tokenize(question);
   if (!baseTokens.length) return [];
@@ -481,9 +534,11 @@ function retrieve(question, limit, allowed = null) {
   // بمجموعة الكتب العامة أيضاً حين لا يطابق السؤال أي كتاب موضوعي، وتلك
   // ليست تضييقاً بل بحثاً عاماً يجب أن يبقى مشدّداً.
   const generalOnly =
-    !allowed ||
-    (allowed.size === UNSCOPED_KEYS.size &&
-      [...UNSCOPED_KEYS].every((key) => allowed.has(key)));
+    relaxedOverride === null
+      ? !allowed ||
+        (allowed.size === UNSCOPED_KEYS.size &&
+          [...UNSCOPED_KEYS].every((key) => allowed.has(key)))
+      : !relaxedOverride;
   const relaxed = Boolean(allowed) && !generalOnly;
   const minRatio = relaxed ? 0.35 : 0.5;
   const minMatched = relaxed ? 1 : 2;
@@ -586,7 +641,17 @@ function pickFallback(results, question) {
 }
 
 // تُصدَّر للاختبارات ولمن أراد إعادة استخدام المطابقة خارج العامل.
-export { allowedBooks, fold, normalize, pickFallback, retrieve, tokenize };
+export {
+  allowedBooks,
+  fold,
+  normalize,
+  pickFallback,
+  restrictToScholar,
+  retrieve,
+  scholarBookKeys,
+  scopeInfo,
+  tokenize
+};
 
 // ---------------------------------------------------------------------------
 // صياغة الإجابة (Gemini اختياري)
@@ -687,7 +752,17 @@ async function ask(env, body) {
     );
   }
 
-  const allowed = allowedBooks(trimmed);
+  const chosenBooks = scholarBookKeys(body?.scholar);
+  if (chosenBooks && !chosenBooks.size) {
+    return json({
+      answer: UNKNOWN_ANSWER,
+      sources: [],
+      searchMode: "no-answer"
+    });
+  }
+
+  const scope = restrictToScholar(scopeInfo(trimmed), chosenBooks);
+  const allowed = scope.allowed;
   if (allowed && !allowed.size) {
     return json({
       answer: UNKNOWN_ANSWER,
@@ -697,7 +772,7 @@ async function ask(env, body) {
   }
 
   const limit = clampLimit(body?.limit, 5, 20);
-  const results = retrieve(trimmed, limit, allowed);
+  const results = retrieve(trimmed, limit, allowed, scope.relaxed);
 
   if (!results.length) {
     return json({
@@ -783,7 +858,8 @@ export default {
         message: "Fatwa RAG API is running",
         engine: env.GEMINI_API_KEY ? "gemini" : "keyword",
         records: FATWAS.length,
-        books: new Set(FATWAS.map((fatwa) => fatwa.source?.book_title).filter(Boolean)).size
+        books: new Set(FATWAS.map((fatwa) => fatwa.source?.book_title).filter(Boolean)).size,
+        scholars: [...SCHOLAR_BOOK_KEYS.keys()]
       });
     }
 
@@ -810,11 +886,16 @@ export default {
         );
       }
       const limit = clampLimit(url.searchParams.get("limit"), 5, 20);
-      const allowed = allowedBooks(query.trim());
+      const chosenBooks = scholarBookKeys(url.searchParams.get("scholar"));
+      if (chosenBooks && !chosenBooks.size) {
+        return json({ results: [], searchMode: "out-of-scope" });
+      }
+      const scope = restrictToScholar(scopeInfo(query.trim()), chosenBooks);
+      const allowed = scope.allowed;
       if (allowed && !allowed.size) {
         return json({ results: [], searchMode: "out-of-scope" });
       }
-      const results = retrieve(query.trim(), limit, allowed);
+      const results = retrieve(query.trim(), limit, allowed, scope.relaxed);
       return json({ results, searchMode: "keyword" });
     }
 

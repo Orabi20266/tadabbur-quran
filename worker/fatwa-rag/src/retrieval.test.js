@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { allowedBooks, pickFallback, retrieve } from "./index.js";
+import {
+  allowedBooks,
+  pickFallback,
+  restrictToScholar,
+  retrieve,
+  scholarBookKeys,
+  scopeInfo
+} from "./index.js";
 
 // نمرّر نفس نطاق الكتب الذي يمرّره مسار الخدمة، لا بحثاً مفتوحاً.
 const idsFor = (question) =>
@@ -69,5 +76,63 @@ describe("استرجاع الفتاوى بصياغة مختلفة", () => {
     const question = "شروط الصلاة";
     const results = retrieve(question, 6, allowedBooks(question));
     expect(pickFallback(results, question)?.id).toBe("zad_q014");
+  });
+});
+
+// اختيار العالم في المحادثة يضيّق البحث على كتبه، و«تدبر» يبقى بلا تقييد.
+const idsForScholar = (question, scholar) => {
+  const scope = restrictToScholar(scopeInfo(question), scholarBookKeys(scholar));
+  return retrieve(question, 6, scope.allowed, scope.relaxed).map((result) => result.id);
+};
+
+describe("تضييق البحث على عالم واحد", () => {
+  it("يعرف كتب ابن عثيمين (المجلد الأول والسابع والعشرين)", () => {
+    const keys = scholarBookKeys("ibn-uthaymeen");
+    expect(keys?.size).toBe(2);
+    expect([...keys].some((key) => key.endsWith("||27"))).toBe(true);
+    expect([...keys].some((key) => key.endsWith("||1"))).toBe(true);
+  });
+
+  it("يعيد نطاقاً فارغاً لعالم لا كتب له في المكتبة بعد", () => {
+    expect(scholarBookKeys("albani")?.size).toBe(0);
+    expect(scholarBookKeys("ibn-baz")?.size).toBe(0);
+    // لا نبحث له في كتب غيره: النطاق فارغ فيُردّ «لا أدري» بلا مصادر.
+    expect(idsForScholar("ما حكم التوسل؟", "albani")).toEqual([]);
+  });
+
+  it("«تدبر» عام بلا تقييد فيبقى زاد المستقنع متاحاً", () => {
+    expect(scholarBookKeys("general")).toBeNull();
+    expect(idsFor("ما هي شروط البيع؟")).toContain("zad_q081");
+  });
+
+  it("البحث في كتب ابن عثيمين لا يعود إلى زاد أو ابن تيمية", () => {
+    const keys = scholarBookKeys("ibn-uthaymeen");
+    const scope = restrictToScholar(scopeInfo("ما هي شروط البيع؟"), keys);
+    expect(scope.allowed).not.toBeNull();
+    for (const key of scope.allowed) expect(keys?.has(key)).toBe(true);
+    const ids = idsForScholar("ما هي شروط البيع؟", "ibn-uthaymeen");
+    expect(ids.some((id) => id.startsWith("zad_"))).toBe(false);
+    expect(ids.some((id) => id.startsWith("taymiyyah"))).toBe(false);
+  });
+
+  it("يجيب سؤال التوحيد من كتب ابن عثيمين وحدها", () => {
+    const ids = idsForScholar("ما هو التوحيد؟", "ibn-uthaymeen");
+    expect(ids.length).toBeGreaterThan(0);
+    expect(ids.every((id) => id.startsWith("othaymeen1_"))).toBe(true);
+  });
+
+  it("يجيب سؤال التوسل من كتب ابن تيمية وحدها", () => {
+    const ids = idsForScholar("ما حكم التوسل بغير الله؟", "ibn-taymiyyah");
+    expect(ids.length).toBeGreaterThan(0);
+    expect(ids.some((id) => id.startsWith("taymiyyah"))).toBe(true);
+    expect(ids.some((id) => id.startsWith("othaymeen1_"))).toBe(false);
+  });
+
+  it("يبقي التخفيف داخل الكتاب الموضوعي المطابق للعالم", () => {
+    const uthaymeen = restrictToScholar(scopeInfo("فضل الدعوة إلى الله"), scholarBookKeys("ibn-uthaymeen"));
+    expect(uthaymeen.relaxed).toBe(true);
+
+    const fiqh = restrictToScholar(scopeInfo("ما هي شروط البيع؟"), scholarBookKeys("ibn-uthaymeen"));
+    expect(fiqh.relaxed).toBe(false);
   });
 });

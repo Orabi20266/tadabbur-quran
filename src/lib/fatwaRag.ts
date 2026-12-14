@@ -244,16 +244,6 @@ export async function askFatwaRag(
   };
 }
 
-/**
- * رابط نص الفتوى الأصلي في الخادم (`GET /api/fatwas/:id`)، أو سلسلة فارغة
- * إن لم يكن للخدمة عنوان مُضبط فلا نعرض رابطاً معطوباً.
- */
-export function fatwaSourceUrl(id: string): string {
-  if (!id) return '';
-  const base = endpoint();
-  return base ? `${base}/api/fatwas/${encodeURIComponent(id)}` : '';
-}
-
 /** سطر بيانات مصدر الفتوى: المجلد والباب وصفحات الكتاب. */
 export function sourceMeta(source: FatwaSource): string {
   const bits: string[] = [];

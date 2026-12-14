@@ -13,7 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { arabicNumber } from '../lib/quran';
-import { askFatwaRag, FatwaError, fatwaSourceUrl, SCHOLARS, sourceMeta } from '../lib/fatwaRag';
+import { askFatwaRag, FatwaError, SCHOLARS, sourceMeta } from '../lib/fatwaRag';
 import type { FatwaAnswerSet, FatwaSource, ScholarKey } from '../lib/fatwaRag';
 import { collectResults } from '../lib/dorar';
 import type { DorarAnswer, DorarHadith, DorarItem } from '../lib/dorar';
@@ -361,7 +361,6 @@ function SourceCard({
   onToggle: () => void;
 }) {
   const meta = sourceMeta(source);
-  const url = fatwaSourceUrl(source.id);
   return (
     <li className={`chat-msg is-in chat-item${expanded ? ' is-open' : ''}`}>
       <div className="chat-item-head">
@@ -374,12 +373,7 @@ function SourceCard({
           onClick={() =>
             onCopy(
               copyKey,
-              [
-                source.question,
-                `الجواب:\n${source.answer}`,
-                meta,
-                url,
-              ]
+              [source.question, `الجواب:\n${source.answer}`, meta]
                 .filter(Boolean)
                 .join('\n\n'),
             )
@@ -409,14 +403,7 @@ function SourceCard({
       </button>
       {meta ? <p className="chat-item-meta">{meta}</p> : null}
       <div className="chat-item-foot">
-        {url ? (
-          <a className="chat-mini" href={url} target="_blank" rel="noreferrer">
-            النص الأصلي في الخدمة
-            <ExternalLink size={12} aria-hidden />
-          </a>
-        ) : (
-          <span />
-        )}
+        <span />
         <button
           className="chat-mini"
           type="button"

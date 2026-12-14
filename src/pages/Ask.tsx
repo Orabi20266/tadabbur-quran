@@ -337,6 +337,9 @@ function bookLabel(title?: string): string {
   if (!value) return 'فتوى';
   if (value.includes('العثيمين')) return 'فتاوى العثيمين';
   if (value.includes('ابن تيمية')) return 'فتاوى ابن تيمية';
+  if (value.includes('الألباني')) return 'فتاوى الألباني';
+  if (value.includes('صفة صلاة النبي')) return 'صفة الصلاة';
+  if (value.includes('ابن باز')) return 'فتاوى ابن باز';
   if (value.includes('زاد المستقنع')) return 'زاد المستقنع';
   return value;
 }

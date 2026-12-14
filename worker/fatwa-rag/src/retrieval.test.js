@@ -95,10 +95,16 @@ describe("تضييق البحث على عالم واحد", () => {
   });
 
   it("يعيد نطاقاً فارغاً لعالم لا كتب له في المكتبة بعد", () => {
-    expect(scholarBookKeys("albani")?.size).toBe(0);
+    expect(scholarBookKeys("albani")?.size).toBe(2);
     expect(scholarBookKeys("ibn-baz")?.size).toBe(0);
-    // لا نبحث له في كتب غيره: النطاق فارغ فيُردّ «لا أدري» بلا مصادر.
-    expect(idsForScholar("ما حكم التوسل؟", "albani")).toEqual([]);
+    // لا نبحث لابن باز في كتب غيره: النطاق فارغ فيُردّ «لا أدري» بلا مصادر.
+    expect(idsForScholar("ما حكم التوسل؟", "ibn-baz")).toEqual([]);
+  });
+
+  it("يجيب من كتب الألباني وحدها", () => {
+    const ids = idsForScholar("ما حكم الأذان الموحد؟", "albani");
+    expect(ids).toContain("albani_fatawa_q039");
+    expect(ids.every((id) => id.startsWith("albani_"))).toBe(true);
   });
 
   it("«تدبر» عام بلا تقييد فيبقى زاد المستقنع متاحاً", () => {

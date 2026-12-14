@@ -315,6 +315,24 @@ function scoreDoc(baseTokens, expandedTokens, queryNorm, doc) {
   if (baseFolded.length && baseFolded.every((t) => doc.fq.has(t) || doc.ft.has(t))) {
     score += 2;
   }
+  // افتتاح الكتاب المخصص لموضوع السؤال أولى من باب مختلط يذكر الموضوع
+  // عرضاً (مثل «الزواج والطلاق ومسائل أخرى») عند السؤال العام «ما حكم X؟».
+  const hasStructural = baseTokens.some((token) => STRUCTURAL.has(token));
+  if (hasStructural && doc.isChapterOpening) {
+    const subjectMatches = baseTokens
+      .filter((token) => !STRUCTURAL.has(token))
+      .some(
+        (token) =>
+          doc.chapterTokens.has(token) ||
+          doc.chapterTokens.has(fold(token)) ||
+          (SYNONYMS[token] || []).some(
+            (synonym) =>
+              doc.chapterTokens.has(synonym) ||
+              doc.chapterTokens.has(fold(synonym))
+          )
+      );
+    if (subjectMatches) score += 12;
+  }
   // سؤال بنيوي عن كتاب بعينه («شروط الصيام»): افتتاح الكتاب جزء من الجواب
   // حتى لو لم يرد لفظ «شروط» في متنه.
   if (

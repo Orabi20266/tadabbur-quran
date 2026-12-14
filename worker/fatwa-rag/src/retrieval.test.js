@@ -86,10 +86,11 @@ const idsForScholar = (question, scholar) => {
 };
 
 describe("تضييق البحث على عالم واحد", () => {
-  it("يعرف كتب ابن عثيمين (المجلد الأول والسابع والعشرين)", () => {
+  it("يعرف كتب ابن عثيمين (المجلد الأول والثاني والسابع والعشرين)", () => {
     const keys = scholarBookKeys("ibn-uthaymeen");
-    expect(keys?.size).toBe(2);
+    expect(keys?.size).toBe(3);
     expect([...keys].some((key) => key.endsWith("||27"))).toBe(true);
+    expect([...keys].some((key) => key.endsWith("||2"))).toBe(true);
     expect([...keys].some((key) => key.endsWith("||1"))).toBe(true);
   });
 
@@ -118,14 +119,18 @@ describe("تضييق البحث على عالم واحد", () => {
   it("يجيب سؤال التوحيد من كتب ابن عثيمين وحدها", () => {
     const ids = idsForScholar("ما هو التوحيد؟", "ibn-uthaymeen");
     expect(ids.length).toBeGreaterThan(0);
-    expect(ids.every((id) => id.startsWith("othaymeen1_"))).toBe(true);
+    expect(
+      ids.every(
+        (id) => id.startsWith("othaymeen1_") || id.startsWith("othaymeen2_")
+      )
+    ).toBe(true);
   });
 
   it("يجيب سؤال التوسل من كتب ابن تيمية وحدها", () => {
     const ids = idsForScholar("ما حكم التوسل بغير الله؟", "ibn-taymiyyah");
     expect(ids.length).toBeGreaterThan(0);
     expect(ids.some((id) => id.startsWith("taymiyyah"))).toBe(true);
-    expect(ids.some((id) => id.startsWith("othaymeen1_"))).toBe(false);
+    expect(ids.some((id) => id.startsWith("othaymeen"))).toBe(false);
   });
 
   it("يبقي التخفيف داخل الكتاب الموضوعي المطابق للعالم", () => {

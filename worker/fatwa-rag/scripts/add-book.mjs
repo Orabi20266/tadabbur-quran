@@ -10,13 +10,18 @@
  *   node scripts/add-book.mjs path/to/book.json --replace-book
  *   node scripts/add-book.mjs path/to/book.json --dry-run
  *
- * يقبل الملف أحد شكلين:
+ * يقبل الملف أحد الأشكال:
  *   1) تصدير fatwa-rag:  { "source_metadata": {...}, "records": [...] }
  *   2) مصفوفة سجلات:      [ { "question": "...", "answer": "...", ... } ]
+ *   3) تصدير فصول البحوث:  { "book": "...", "chapter": "...", "fatwas": [...] }
+ *                        وقد يحمل السجل `answer_summary` بدل `answer`.
  *
- * الحقول المطلوبة في كل سجل: question و answer و type.
- * حقل source يأتي من source_metadata أو من السجل نفسه، ويُستخدم للتوثيق
- * ولتحديد الكتاب في الواجهة.
+ * الحقول المطلوبة في كل سجل: سؤال أو عنوان، ونصّ جواب (`answer` أو
+ * `answer_summary`)؛ و`type` اختياري يُفترض «فتوى». حقل `source` يأتي من
+ * `source_metadata` أو من عنوان `book` أو من السجل نفسه، ويُستخدم للتوثيق
+ * ولتحديد الكتاب في الواجهة. يُشتقّ العالم من اسم الكتاب إن لم يُمرّر
+ * `--scholar`، ويُضاف صراحةً إلى كل سجل، وتُرتّب البيانات عند كل كتابة
+ * بحسب العالم ثم الكتاب ثم المجلد ثم رقم السؤال.
  *
  * السكربت لا يحذف شيئاً افتراضياً: يضيف الجديد ويحدّث السجل نفسه بالمعرّف
  * نفسه، ويفشل إن تعارض معرّف مع كتاب آخر حتى لا تختلط المصادر.
@@ -51,19 +56,103 @@ const input = JSON.parse(fs.readFileSync(inputPath, "utf8"));
 const existing = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
 const books = JSON.parse(fs.readFileSync(BOOKS_FILE, "utf8"));
 
-const topMetadata = input && !Array.isArray(input) ? input.source_metadata : null;
-const incoming = Array.isArray(input)
+const incomingRaw = Array.isArray(input)
   ? input
-  : Array.isArray(input.records)
+  : Array.isArray(input?.records)
     ? input.records
-    : Array.isArray(input.fatwas)
+    : Array.isArray(input?.fatwas)
       ? input.fatwas
       : null;
 
-if (!incoming) {
-  console.error("تعذّر قراءة الملف: توقّعت { source_metadata, records } أو مصفوفة سجلات.");
+if (!incomingRaw) {
+  console.error(
+    "تعذّر قراءة الملف: توقّعت { source_metadata, records } أو { book, fatwas } أو مصفوفة سجلات."
+  );
   process.exit(1);
 }
+
+function parseNumber(value) {
+  const text = String(value ?? "").replace(/[٠-٩]/g, (digit) =>
+    String("٠١٢٣٤٥٦٧٨٩".indexOf(digit))
+  );
+  const number = Number.parseInt(text, 10);
+  return Number.isNaN(number) ? null : number;
+}
+
+function parsePages(value) {
+  if (Array.isArray(value)) {
+    return value.map(parseNumber).filter((page) => page !== null);
+  }
+  return String(value ?? "")
+    .split(/[–—-]/)
+    .map(parseNumber)
+    .filter((page) => page !== null);
+}
+
+/** بناء بيانات المصدر من ملفات تكتب اسم الكتاب ورقم المجلد في العنوان. */
+function sourceFromBook(book, chapter) {
+  const title = String(book || "").trim();
+  if (!title) return null;
+  const match = title.match(/المجلد\s+([٠-٩0-9]+|الأول|الثاني|الثالث|الرابع)/u);
+  const named = { الأول: 1, الثاني: 2, الثالث: 3, الرابع: 4 };
+  const volume = match ? (named[match[1]] ?? parseNumber(match[1])) : null;
+  const bookTitle = title
+    .replace(/\s*[-–—]?\s*المجلد\s+[^()]*\([^)]*\)\s*$/u, "")
+    .replace(/\s*\(المجلد\s+[^)]*\)\s*/u, "")
+    .replace(/\s*[-–—]?\s*المجلد\s+[^()]*$/u, "")
+    .trim();
+  let author = null;
+  if (/العثيمين/u.test(title)) author = "الشيخ محمد بن صالح العثيمين";
+  else if (/تيمية/u.test(title)) author = "تقي الدين أحمد بن تيمية";
+  else if (/زاد المستقنع/u.test(title)) {
+    author = "شرف الدين أبو النجا موسى بن أحمد الحجاوي";
+  }
+  return { book_title: bookTitle || title, author, volume, volume_title: chapter || null };
+}
+
+/** إسناد السجل إلى عالمه من اسم الكتاب أو المؤلف، لا من اسم المجلد. */
+function inferScholar(source) {
+  const text = `${source?.book_title || ""} ${source?.author || ""}`;
+  if (/العثيمين/u.test(text)) return "ibn-uthaymeen";
+  if (/تيمية/u.test(text)) return "ibn-taymiyyah";
+  if (/الألباني|أبي ناصر/u.test(text)) return "albani";
+  if (/ابن باز|عبد العزيز بن باز/u.test(text)) return "ibn-baz";
+  if (/زاد المستقنع/u.test(text)) return "zad";
+  return null;
+}
+
+/** توحيد أشكال السجلات القادمة من ملفات الفصول والملفات القديمة. */
+function normalizeRaw(raw, input, firstSource) {
+  const out = { ...raw };
+  if (!out.answer && out.answer_summary) {
+    out.answer = out.answer_summary;
+    out.metadata = { ...(out.metadata || {}) };
+    if (!out.metadata.note) out.metadata.note = "ملخص من المصدر";
+  }
+  if (!out.type) out.type = "فتوى";
+  if (out.number !== undefined && out.question_number === undefined) {
+    out.question_number = out.number;
+  }
+  const metadata = { ...(out.metadata || {}) };
+  if (!metadata.section && (out.chapter || input?.chapter)) {
+    metadata.section = out.chapter || input.chapter;
+  }
+  if (!metadata.subsection && (out.part || input?.part)) {
+    metadata.subsection = out.part || input.part;
+  }
+  if (!metadata.book_pages) {
+    const pages = parsePages(out.pages ?? input?.pages);
+    if (pages.length) metadata.book_pages = pages;
+  }
+  if (out.title && !metadata.title) metadata.title = out.title;
+  if (Object.keys(metadata).length) out.metadata = metadata;
+  if (!out.source) out.source = firstSource;
+  return out;
+}
+
+const topMetadata = input && !Array.isArray(input)
+  ? input.source_metadata || sourceFromBook(input.book, input.chapter)
+  : null;
 
 const scopeRoots = flags.has("scope-roots")
   ? String(flags.get("scope-roots"))
@@ -133,11 +222,14 @@ function deriveQuestion(raw) {
 
 const firstSource =
   normalizeSource(topMetadata) ||
-  normalizeSource(incoming.find((record) => record.source)?.source);
+  normalizeSource(incomingRaw.find((record) => record.source)?.source);
 if (!firstSource) {
   console.error("لا يوجد مصدر: أضف source_metadata أو source في السجلات.");
   process.exit(1);
 }
+
+/** توحيد كل سجل مرة واحدة، ثم استخدامه في الإضافة والترتيب. */
+const incoming = incomingRaw.map((raw) => normalizeRaw(raw, input, firstSource));
 
 const prefix = flags.has("prefix")
   ? String(flags.get("prefix"))
@@ -148,13 +240,16 @@ const prefix = flags.has("prefix")
 const replaceBook = Boolean(flags.get("replace-book"));
 const dryRun = Boolean(flags.get("dry-run"));
 /** العالم صاحب الكتاب: يُستخدم لتصفية الإجابات في واجهة المحادثة. */
-const scholar = flags.has("scholar") ? String(flags.get("scholar")).trim() : null;
+const explicitScholar = flags.has("scholar") ? String(flags.get("scholar")).trim() : null;
 
-// ملفات قديمة قد تنقصها بيانات المؤلف؛ نكملها من الكتاب المسجّل نفسه.
-const knownAuthor = books.find(
-  (book) => bookKey(book) === bookKey(firstSource)
-)?.author;
-if (!firstSource.author && knownAuthor) firstSource.author = knownAuthor;
+// ملفات قديمة قد تنقصها بيانات المؤلف أو العالم؛ نكملها من الكتاب المسجّل نفسه.
+const knownBook = books.find((book) => bookKey(book) === bookKey(firstSource));
+if (!firstSource.author && knownBook?.author) firstSource.author = knownBook.author;
+const resolvedScholar =
+  explicitScholar || inferScholar(firstSource) || knownBook?.scholar || null;
+if (!resolvedScholar) {
+  console.warn("تنبيه: لم يُحدَّد العالم؛ مرّر --scholar=<key> لتصفية الإجابات به.");
+}
 
 const byId = new Map(existing.map((record) => [record.id, record]));
 const sourceOf = (record) => bookKey(record.source);
@@ -181,23 +276,30 @@ incoming.forEach((raw, index) => {
     throw new Error(`السجل رقم ${index + 1} بلا عنوان ولا جواب يصلح للسؤال.`);
   }
   const source = normalizeSource(raw.source) || firstSource;
-  let id = raw.id ? String(raw.id) : `${prefix}_q${String(index + 1).padStart(2, "0")}`;
+  // الملفات الفصلية تستخدم `number` بدل `id`؛ نعتمده حتى لا تتصادم
+  // معرّفات الفصول المختلفة داخل المجلد نفسه.
+  const naturalId = raw.id ?? raw.question_number ?? raw.number;
+  let id =
+    naturalId !== undefined && naturalId !== null && String(naturalId).trim()
+      ? String(naturalId)
+      : `${prefix}_q${String(index + 1).padStart(2, "0")}`;
   const previousWithId = byId.get(id);
   const sameBookUpdate =
     previousWithId && sourceOf(previousWithId) === bookKey(source);
-  if (raw.id && !sameBookUpdate && !id.startsWith(`${prefix}_`)) {
+  if (naturalId !== undefined && naturalId !== null && !sameBookUpdate && !id.startsWith(`${prefix}_`)) {
     id = `${prefix}_${id}`;
   }
 
   const record = {
     id,
-    question_number: raw.question_number ?? null,
+    question_number: parseNumber(raw.question_number) ?? raw.question_number ?? null,
     type: raw.type,
     question,
     answer: raw.answer,
     footnotes: Array.isArray(raw.footnotes) ? raw.footnotes : [],
     metadata: raw.metadata ?? {},
-    source
+    source,
+    scholar: inferScholar(source) || resolvedScholar
   };
 
   const previous = byId.get(id);
@@ -223,10 +325,50 @@ const bookEntry = {
   volume: firstSource.volume ?? existingBook?.volume ?? null,
   volume_title: firstSource.volume_title ?? existingBook?.volume_title ?? null,
   scope_roots: scopeRoots ?? existingBook?.scope_roots ?? [],
-  scholar: scholar ?? existingBook?.scholar ?? null
+  scholar: resolvedScholar ?? existingBook?.scholar ?? null
 };
 if (existingBook) Object.assign(existingBook, bookEntry);
 else books.push(bookEntry);
+
+/**
+ * ترتيب البيانات وفق أسماء العلماء: مجموعة لكل عالم بترتيب الظهور في
+ * واجهة «اسأل»، ثم عنوان الكتاب، ثم المجلد، ثم رقم السؤال. هذا يجعل ملف
+ * البيانات مقروءاً وقابلاً للمراجعة، ولا يغيّر نتائج البحث.
+ */
+const SCHOLAR_ORDER = [
+  "ibn-uthaymeen",
+  "ibn-taymiyyah",
+  "albani",
+  "ibn-baz",
+  "zad"
+];
+const scholarRank = (record) => {
+  const index = SCHOLAR_ORDER.indexOf(record.scholar || "");
+  return index === -1 ? SCHOLAR_ORDER.length : index;
+};
+for (const record of existing) {
+  if (record.scholar) continue;
+  const owner =
+    books.find((book) => bookKey(book) === bookKey(record.source)) || knownBook;
+  record.scholar = owner?.scholar || inferScholar(record.source) || null;
+}
+existing.sort((a, b) => {
+  const byScholar = scholarRank(a) - scholarRank(b);
+  if (byScholar) return byScholar;
+  const byBook = String(a.source?.book_title || "").localeCompare(
+    String(b.source?.book_title || ""),
+    "ar"
+  );
+  if (byBook) return byBook;
+  const byVolume =
+    (parseNumber(a.source?.volume) ?? 0) - (parseNumber(b.source?.volume) ?? 0);
+  if (byVolume) return byVolume;
+  const byNumber =
+    (parseNumber(a.question_number) ?? Number.MAX_SAFE_INTEGER) -
+    (parseNumber(b.question_number) ?? Number.MAX_SAFE_INTEGER);
+  if (byNumber) return byNumber;
+  return String(a.id).localeCompare(String(b.id), "en");
+});
 
 if (dryRun) {
   console.log(

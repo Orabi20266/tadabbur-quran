@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { applySeo } from './lib/seo';
 import { Layout } from './components/Layout';
 import { Dashboard } from './pages/Dashboard';
 import { Reader } from './pages/Reader';
@@ -35,6 +36,10 @@ function Shell() {
   useTheme();
   const onboarded = useApp((s) => s.onboarded);
   const { pathname } = useLocation();
+
+  useEffect(() => {
+    applySeo(pathname);
+  }, [pathname]);
 
   // قبل الإعداد تُعرض صفحة تعريفية عامة على الجذر، مع إتاحة صفحات
   // المحتوى (الفتاوى والتفسير) للزوار ومحركات البحث.

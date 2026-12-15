@@ -18,6 +18,9 @@
     <meta name="google-site-verification" content="google73e0016863ad2f35.html" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
     <link rel="canonical" href="https://tadabbur-quran-elc.pages.dev/" />
+    <link rel="alternate" href="https://tadabbur-quran-elc.pages.dev/" hreflang="ar" />
+    <link rel="alternate" href="https://tadabbur-quran-elc.pages.dev/" hreflang="x-default" />
+    <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
 
     <!-- معاينة الروابط في واتساب وتويتر وفيسبوك ولينكدإن -->
     <meta property="og:type" content="website" />
@@ -34,12 +37,17 @@
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="تدبّر — رفيق حفظ القرآن الكريم" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:url" content="https://tadabbur-quran-elc.pages.dev/" />
     <meta name="twitter:title" content="تدبّر — تسميع القرآن وإخفاء الآيات" />
     <meta
       name="twitter:description"
       content="تسميع القرآن من الذاكرة مع تتبّع الأخطاء، ومراجعة الحفظ، وتفسير ابن كثير، وفتاوى تدبّر. مجاني وعربي."
     />
     <meta name="twitter:image" content="https://tadabbur-quran-elc.pages.dev/og-image.png" />
+    <meta name="twitter:image:alt" content="تدبّر — رفيق حفظ القرآن الكريم" />
+    <meta name="apple-mobile-web-app-title" content="تدبّر" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="format-detection" content="telephone=no" />
 
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="apple-touch-icon" href="./icon.svg" />
@@ -49,23 +57,50 @@
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
-        "@type": "WebApplication",
-        "name": "تدبّر",
-        "alternateName": "Tadabbur",
-        "url": "https://tadabbur-quran-elc.pages.dev/",
-        "description": "تطبيق عربي مجاني لتسميع القرآن بالذكاء الاصطناعي: إخفاء الآيات والتلاوة من الذاكرة، تتبّع الأخطاء دون توقّف، مراجعة الحفظ، تفسير ابن كثير، وفتاوى تدبّر.",
-        "inLanguage": "ar",
-        "isAccessibleForFree": true,
-        "applicationCategory": "EducationalApplication",
-        "operatingSystem": "Web, Android, iOS",
-        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-        "featureList": [
-          "تسميع القرآن من الذاكرة",
-          "إخفاء الآيات",
-          "تتبّع الأخطاء أثناء التلاوة",
-          "مراجعة الحفظ المتفلت",
-          "تفسير ابن كثير",
-          "فتاوى تدبّر بمصادرها"
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://tadabbur-quran-elc.pages.dev/#organization",
+            "name": "تدبّر",
+            "url": "https://tadabbur-quran-elc.pages.dev/",
+            "logo": {
+              "@type": "ImageObject",
+              "url": "https://tadabbur-quran-elc.pages.dev/icon.svg"
+            }
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://tadabbur-quran-elc.pages.dev/#website",
+            "url": "https://tadabbur-quran-elc.pages.dev/",
+            "name": "تدبّر",
+            "alternateName": "Tadabbur",
+            "inLanguage": "ar",
+            "publisher": { "@id": "https://tadabbur-quran-elc.pages.dev/#organization" }
+          },
+          {
+            "@type": "WebApplication",
+            "@id": "https://tadabbur-quran-elc.pages.dev/#app",
+            "name": "تدبّر",
+            "alternateName": "Tadabbur",
+            "url": "https://tadabbur-quran-elc.pages.dev/",
+            "description": "تطبيق عربي مجاني لتسميع القرآن بالذكاء الاصطناعي: إخفاء الآيات والتلاوة من الذاكرة، تتبّع الأخطاء دون توقّف، مراجعة الحفظ، تفسير ابن كثير، وفتاوى تدبّر.",
+            "inLanguage": "ar",
+            "isAccessibleForFree": true,
+            "applicationCategory": "EducationalApplication",
+            "operatingSystem": "Web, Android, iOS",
+            "browserRequirements": "Requires JavaScript",
+            "image": "https://tadabbur-quran-elc.pages.dev/og-image.png",
+            "publisher": { "@id": "https://tadabbur-quran-elc.pages.dev/#organization" },
+            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+            "featureList": [
+              "تسميع القرآن من الذاكرة",
+              "إخفاء الآيات",
+              "تتبّع الأخطاء أثناء التلاوة",
+              "مراجعة الحفظ المتفلت",
+              "تفسير ابن كثير",
+              "فتاوى تدبّر بمصادرها"
+            ]
+          }
         ]
       }
     </script>

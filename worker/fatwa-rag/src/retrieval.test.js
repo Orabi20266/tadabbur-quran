@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   allowedBooks,
+  localAnalysis,
   pickFallback,
   restrictToScholar,
   retrieve,
@@ -58,6 +59,15 @@ describe("استرجاع الفتاوى بصياغة مختلفة", () => {
     expect(ids).toContain("zad_q081");
   });
 
+  it("يجد حكم لحم الخنزير في متن كتاب الأطعمة", () => {
+    expect(idsFor("ما حكم أكل لحم الخنزير")).toContain("zad_q260");
+  });
+
+  it("لا يجيب عن الموسيقى بذكر عارض في فتوى أخرى", () => {
+    expect(idsFor("ما حكم الموسيقى")).toEqual([]);
+    expect(idsFor("ما حكم الاستماع إلى الأغاني")).toEqual([]);
+  });
+
   it("لا يجيب سؤالاً خارج الموضوع بمجرد تشابه حروف", () => {
     expect(idsFor("كيف أغير زيت السيارة؟")).toEqual([]);
   });
@@ -84,6 +94,47 @@ const idsForScholar = (question, scholar) => {
   const scope = restrictToScholar(scopeInfo(question), scholarBookKeys(scholar));
   return retrieve(question, 6, scope.allowed, scope.relaxed).map((result) => result.id);
 };
+
+// البحث بعد تحليل السؤال: يُقرّب صياغة المستخدم من ألفاظ المراجع.
+const closestIdsFor = (question) => {
+  const scope = scopeInfo(question);
+  return retrieve(
+    question,
+    6,
+    allowedBooks(question),
+    scope.relaxed,
+    localAnalysis(question)
+  ).map((result) => result.id);
+};
+
+describe("تحليل السؤال للعثور على أقرب فتوى", () => {
+  it("يجد حكم إطالة اللحية بصياغة «إطالة» لا «إسبال»", () => {
+    expect(closestIdsFor("ما حكم إطالة اللحية").length).toBeGreaterThan(0);
+    expect(closestIdsFor("ما حكم إطالة اللحية")).toContain("albani_fatawa_q008");
+  });
+
+  it("يربط القرض بفائدة بباب الربا", () => {
+    expect(closestIdsFor("ما حكم أخذ قرض بفائدة")).toContain("zad_q086");
+  });
+
+  it("يربط كشف وجه المرأة بأبواب النقاب والحجاب", () => {
+    expect(closestIdsFor("هل يجوز للمرأة كشف وجهها")).toContain(
+      "albani_fatawa_q069"
+    );
+  });
+
+  it("لا ينقل فتوى عن الكفر أو الدعوة جواباً عن حكم الموسيقى", () => {
+    expect(closestIdsFor("ما حكم الموسيقى")).toEqual([]);
+    expect(closestIdsFor("ما حكم الاستماع إلى الأغاني")).not.toContain(
+      "albani_fatawa_q070"
+    );
+  });
+
+  it("يبقي السؤال خارج المكتبة بلا إجابة", () => {
+    expect(closestIdsFor("كيف أتعلم البرمجة")).toEqual([]);
+    expect(closestIdsFor("من فاز بكأس العالم")).toEqual([]);
+  });
+});
 
 describe("تضييق البحث على عالم واحد", () => {
   it("يعرف كتب ابن عثيمين (المجلد الأول والثاني والسابع والعشرين)", () => {

@@ -197,8 +197,70 @@ const SYNONYMS = {
   توضا: ["وضوء", "طهاره"],
   حج: ["مناس", "مناسك"],
   مناس: ["حج"],
-  عمره: ["مناس", "حج"]
+  عمره: ["مناس", "حج"],
+  // مصطلحات شائعة تختلف عن ألفاظ المراجع.
+  لحيه: ["لحي", "اعفاء", "اسبال", "قص", "حلق"],
+  لحي: ["لحيه"],
+  خمر: ["مسكر", "سكر", "خمور"],
+  مسكر: ["خمر", "سكر"],
+  سكر: ["مسكر", "خمر"],
+  قرض: ["دين", "فايده", "فوائد"],
+  فايده: ["ربا", "فوائد", "قرض"],
+  فوائد: ["ربا", "فايده"],
+  ربا: ["فايده", "فوائد"],
+  // الموسيقى والغناء: لا فتوى مباشرة في المكتبة الحالية، فلا نربطها بذكر
+  // عارض في فتوى عن الكفر أو الدعوة. يبقى الردّ «لا أدري» أصدق من نقل
+  // فتوى لا تعالج السؤال.
+  تصوير: ["صوره", "صور", "كاميرا", "تمثال"],
+  صوره: ["تصوير", "صور"],
+  صور: ["تصوير", "صوره"]
 };
+
+/**
+ * تحليل محلي احتياطي: عبارات عربية شائعة تُحوَّل إلى ألفاظ المراجع.
+ * يستخدم عند غياب Gemini أو فشل تحليل السؤال، ولا يغني عنه.
+ */
+const CONCEPTS = [
+  {
+    re: /(لحيه|لحي|ذقن)/,
+    terms: ["لحيه", "اعفاء اللحية", "اسبال اللحية", "حلق اللحية", "قص اللحية"]
+  },
+  {
+    re: /(خمر|مسكر|سكر|شراب)/,
+    terms: ["خمر", "مسكر", "حد المسكر", "شرب الخمر", "خمور"]
+  },
+  {
+    re: /(ربا|فايده|فوائد|قرض)/,
+    terms: ["ربا", "فايده", "فوائد", "قرض", "دين"]
+  },
+  {
+    re: /(موسيق|غناء|معازف|اغاني)/,
+    terms: ["موسيق", "غناء", "معازف", "لهو"]
+  },
+  {
+    re: /(تصوير|كاميرا|صوره|تمثال)/,
+    terms: ["تصوير", "صوره", "صور", "تمثال"]
+  },
+  {
+    re: /(كشف|سفور).*(وجه|وجوه)|(وجه|وجوه).*(كشف|سفور)/,
+    terms: ["حجاب", "نقاب", "خمار", "سفور", "غطاء الوجه", "عوره المراه"]
+  },
+  {
+    re: /(عيد ميلاد|اعياد|احتفال|مولد)/,
+    terms: ["بدعه", "اعياد", "مولد", "احتفال"]
+  }
+];
+
+/** مصطلحات البحث المحلية المستخلصة من صياغة السؤال. */
+export function localAnalysis(question) {
+  const text = normalize(question);
+  const terms = new Set();
+  for (const concept of CONCEPTS) {
+    if (!concept.re.test(text)) continue;
+    for (const term of concept.terms) terms.add(term);
+  }
+  return [...terms];
+}
 
 function expand(tokens) {
   const out = new Set(tokens);
@@ -479,12 +541,17 @@ function restrictToScholar(scope, keys) {
   };
 }
 
-function retrieve(question, limit, allowed = null, relaxedOverride = null) {
+function retrieve(question, limit, allowed = null, relaxedOverride = null, extraTerms = []) {
   const queryNorm = normalize(question);
   const baseTokens = tokenize(question);
   if (!baseTokens.length) return [];
   if (allowed && !allowed.size) return [];
-  const expandedTokens = expand(baseTokens);
+  const analysisTokens = extraTerms.length
+    ? [...new Set(tokenize(extraTerms.join(" ")))].filter(
+        (token) => !STRUCTURAL.has(token)
+      )
+    : [];
+  const expandedTokens = expand([...baseTokens, ...analysisTokens]);
   const structural = baseTokens.filter((token) => STRUCTURAL.has(token));
   const subject = baseTokens.filter((token) => !STRUCTURAL.has(token));
 
@@ -567,17 +634,48 @@ function retrieve(question, limit, allowed = null, relaxedOverride = null) {
         (token) => coverage(doc, token) || coverageByRoot(doc, token)
       );
       const surfaceTopic = topicTokens.filter((token) => coverage(doc, token));
+      // مطابقة مصطلحات التحليل في سؤال الفتوى أو عنوانها مطابقةً حرفية
+      // (بلا توسّع بالمرادفات، حتى لا يعدّ مصطلحان مطابقةً واحدة).
+      const hardMatch = (token) =>
+        doc.qset.has(token) ||
+        doc.fq.has(token) ||
+        doc.tset.has(token) ||
+        doc.ft.has(token) ||
+        doc.bset.has(token) ||
+        doc.fb.has(token);
+      const analysisHard = analysisTokens.filter(hardMatch);
+      // ومطابقتها في عنوان الباب أو اسم الكتاب، وهي أقوى دلالة من ذكر
+      // عابر في متن الجواب.
+      const analysisHeading = analysisTokens.filter(
+        (token) =>
+          doc.tset.has(token) ||
+          doc.ft.has(token) ||
+          doc.bset.has(token) ||
+          doc.fb.has(token)
+      );
       const matchedWeight = matchedTopic.reduce((sum, token) => sum + idf(token), 0);
       return {
         doc,
         topicMatched: matchedTopic.length,
         topicSurface: surfaceTopic.length,
         topicRatio: matchedWeight / topicWeight,
+        analysisHard: analysisHard.length,
+        analysisHeading: analysisHeading.length,
         score: scoreDoc(baseTokens, expandedTokens, queryNorm, doc)
       };
     })
     .filter((entry) => {
       if (entry.score <= 0) return false;
+
+      // وضع «أقرب إجابة»: بعد تحليل السؤال تُقبل النتيجة إن طابق أحد
+      // مصطلحات التحليل عنوانَ الباب أو اسم الكتاب (دلالة مباشرة على
+      // الموضوع)، أو تطابق مصطلحان في سؤال الفتوى. لا تكفي المطابقة في
+      // متن الجواب وحدها، لأنها غالباً ذكر عارض في فتوى عن مسألة أخرى.
+      if (analysisTokens.length) {
+        if (entry.analysisHeading >= 1) return true;
+        if (entry.analysisHard >= 2) return true;
+        return false;
+      }
 
       // سؤال من كلمة واحدة: داخل كتاب موضوعي تكفي كلمة نادرة في السؤال أو
       // الباب أو الجواب؛ وفي البحث العام نطلبها في السؤال أو الباب فقط، لا
@@ -616,6 +714,52 @@ function retrieve(question, limit, allowed = null, relaxedOverride = null) {
     .slice(0, limit);
 
   return ranked.map((entry) => formatResult(entry.doc.fatwa, entry.score));
+}
+
+function surfaceTokensOf(fatwa) {
+  const section = String(fatwa.metadata?.section || "");
+  // متون زاد المستقنع تبدأ كل كتاب بباب جامع («كتاب الأطعمة») يحمل أصل
+  // المسألة وأحكامها، وسؤال الفتوى فيه هو عنوان الكتاب نفسه. فنعدّ متن
+  // الافتتاح في سطح الموضوع، بخلاف الأبواب الفرعية والفتاوى المسهبة.
+  const isChapterOpening = /^كتاب\s/.test(section) && !section.includes(" - ");
+  return new Set([
+    ...tokenize(fatwa.question),
+    ...tokenize(section),
+    ...tokenize(fatwa.source?.book_title || ""),
+    ...(isChapterOpening ? tokenize(String(fatwa.answer || "").slice(0, 2000)) : [])
+  ]);
+}
+
+/**
+ * هل أفضل نتيجة حرفية ضعيفة؟ أي أن كلمات موضوع السؤال لا ترد في سؤالها
+ * ولا في بابها، وإنما في جوابها فقط؛ فهنا نحتاج تحليل السؤال.
+ */
+function isWeakResults(results, question) {
+  if (!results.length) return true;
+  const tokens = tokenize(question).filter((token) => !STRUCTURAL.has(token));
+  if (!tokens.length) return false;
+  const surface = surfaceTokensOf(results[0]);
+  return !tokens.some(
+    (token) =>
+      surface.has(token) ||
+      surface.has(fold(token)) ||
+      (SYNONYMS[token] || []).some(
+        (synonym) => surface.has(synonym) || surface.has(fold(synonym))
+      )
+  );
+}
+
+/** دمج نتائج البحث الحرفي مع نتائج تحليل السؤال دون تكرار. */
+function mergeResults(primary, secondary, limit) {
+  const byId = new Map();
+  for (const result of primary) byId.set(result.id, result);
+  for (const result of secondary) {
+    const existing = byId.get(result.id);
+    if (!existing || result.score > existing.score) byId.set(result.id, result);
+  }
+  return [...byId.values()]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
 }
 
 /**
@@ -698,8 +842,8 @@ function buildContext(results) {
     .join("\n\n");
 }
 
-function buildPrompt(question, results) {
-  return [
+function buildPrompt(question, results, keywords = []) {
+  const lines = [
     "### القسم الأول: سؤال المستخدم",
     question.trim(),
     "",
@@ -709,13 +853,24 @@ function buildPrompt(question, results) {
     "### القسم الثالث: تعليمات الإجابة",
     "- أجب بالاعتماد الحصري على ما ورد في القسم الثاني فقط.",
     "- يُمنع إضافة أي معلومة أو حكم من خارج القسم الثاني.",
-    "- قد يكون الجواب داخل نص الباب أو الفصل لا في عنوانه؛ فاقرأ النصوص كلها واستخرج ما يجيب عن السؤال ولو اختلفت صياغته.",
+    "- قد يكون الجواب داخل نص الباب أو الفصل لا في عنوانه؛ فاقرأ النصوص كلها واستخرج ما يجيب عن السؤال ولو اختلفت صياغته."
+  ];
+  if (keywords.length) {
+    lines.push(
+      "- قد تختلف صياغة السؤال عن ألفاظ المراجع. المصطلحات المرادفة الآتية استُخرجت من السؤال للاستعانة بها على فهم المقصود: " +
+        keywords.join("، ") +
+        "."
+    );
+  }
+  lines.push(
+    "- أجِب إذا كان في النصوص ذكر للمسألة أو لبعض أحكامها ولو بصياغة مختلفة؛ ولا تكتب لا أدري إلا إذا كانت النصوص كلها في موضوع آخر لا صلة له بالسؤال.",
     "- إن لم يكن فيه إجابة كافية فاكتب فقط: \"لا أدري\"، دون مصادر ودون إضافة.",
     "- إن وجدت الإجابة فاختم بذكر المرجع والمجلد ورقم السؤال وأرقام الصفحات كما وردت."
-  ].join("\n");
+  );
+  return lines.join("\n");
 }
 
-async function generateWithGemini(env, question, results) {
+async function generateWithGemini(env, question, results, keywords = []) {
   const model = env.GEMINI_CHAT_MODEL || DEFAULT_CHAT_MODEL;
   const url =
     `https://generativelanguage.googleapis.com/v1beta/models/` +
@@ -726,7 +881,7 @@ async function generateWithGemini(env, question, results) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
-      contents: [{ role: "user", parts: [{ text: buildPrompt(question, results) }] }],
+      contents: [{ role: "user", parts: [{ text: buildPrompt(question, results, keywords) }] }],
       generationConfig: {
         temperature: 0.2,
         maxOutputTokens: 900,
@@ -745,6 +900,85 @@ async function generateWithGemini(env, question, results) {
 }
 
 const UNKNOWN_ANSWER = "لا أدري";
+
+/**
+ * تحليل السؤال إلى مصطلحات بحث. لا يجيب عن السؤال ولا يفتي؛ وظيفته فقط
+ * تقريب صياغة المستخدم من ألفاظ المراجع (مرادفات ومصطلحات فقهية).
+ */
+const ANALYSIS_INSTRUCTION = [
+  "أنت محلل بحث في مكتبة فتاوى شرعية.",
+  "حلّل سؤال المستخدم واستخرج مصطلحات بحث عربية قصيرة تساعد في العثور على الفتوى: المرادف الفقهي، اسم الموضوع، والألفاظ العامة والخاصة التي قد ترد في المراجع.",
+  "لا تجب عن السؤال ولا تفتِ، ولا تذكر مصادر.",
+  "لا تكرر الكلمات البنيوية مثل: حكم، حكمه، ما، هل، يجوز، حكم الشرع.",
+  "أعد JSON فقط بالشكل: {\"keywords\":[\"مصطلح\",\"مصطلح\"]}",
+  "اجعلها من ٣ إلى ٨ مصطلحات، الأهم أولاً، ولا تضع عبارات طويلة."
+].join("\n");
+
+const analysisCache = new Map();
+
+/** استخراج JSON من ردّ قد يحيط به نص أو أسوار تعليمات. */
+function parseAnalysis(text) {
+  const match = String(text || "").match(/\{[\s\S]*\}/);
+  if (!match) return [];
+  try {
+    const data = JSON.parse(match[0]);
+    const list = Array.isArray(data?.keywords) ? data.keywords : [];
+    return [
+      ...new Set(
+        list
+          .map((item) => String(item || "").replace(/\s+/g, " ").trim())
+          .filter((item) => item.length >= 2 && item.length <= 80)
+      )
+    ].slice(0, 10);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * تحليل السؤال بمصطلحات بحث. يستخدم Gemini عند توفر المفتاح، ويسقط إلى
+ * التحليل المحلي عند غيابه أو فشله. النتيجة مخزّنة في الذاكرة لتقليل الكلفة.
+ */
+async function analyzeQuestion(env, question) {
+  const key = question.trim();
+  const local = localAnalysis(key);
+  if (analysisCache.has(key)) return analysisCache.get(key);
+  if (!env?.GEMINI_API_KEY) return local;
+
+  let keywords = local;
+  try {
+    const model = env.GEMINI_CHAT_MODEL || DEFAULT_CHAT_MODEL;
+    const url =
+      `https://generativelanguage.googleapis.com/v1beta/models/` +
+      `${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: ANALYSIS_INSTRUCTION }] },
+        contents: [{ role: "user", parts: [{ text: `السؤال: ${key}` }] }],
+        generationConfig: {
+          temperature: 0.1,
+          maxOutputTokens: 220,
+          responseMimeType: "application/json",
+          thinkingConfig: { thinkingBudget: 0 }
+        }
+      })
+    });
+    if (response.ok) {
+      const data = await response.json();
+      const parts = data?.candidates?.[0]?.content?.parts ?? [];
+      const parsed = parseAnalysis(parts.map((part) => part.text || "").join(""));
+      keywords = [...new Set([...parsed, ...local])].slice(0, 12);
+    }
+  } catch (error) {
+    console.warn("Query analysis failed, using local terms:", error.message);
+  }
+
+  if (analysisCache.size > 300) analysisCache.clear();
+  analysisCache.set(key, keywords);
+  return keywords;
+}
 
 /** هل الإجابة تعني «لا أعرف»؟ نوحّدها إلى ردّ واحد قصير بلا مصادر. */
 function isUnknownAnswer(text) {
@@ -790,7 +1024,21 @@ async function ask(env, body) {
   }
 
   const limit = clampLimit(body?.limit, 5, 20);
-  const results = retrieve(trimmed, limit, allowed, scope.relaxed);
+  let results = retrieve(trimmed, limit, allowed, scope.relaxed);
+  // هل وجد البحث الحرفي نتيجة قوية؟ تُستخدم عند رفض Gemini حتى لا يضيع
+  // جواب موجود بسبب تحفّظ الصياغة.
+  const strictStrong = !isWeakResults(results, trimmed);
+
+  // تحليل السؤال ثم البحث بالمصطلحات المستخلصة: يعالج اختلاف الصياغة عن
+  // ألفاظ المراجع. لا يُستخدم إلا لإيجاد أقرب نصّ، والحكم النهائي للنصّ.
+  const keywords = await analyzeQuestion(env, trimmed);
+  let closest = [];
+  if (keywords.length) {
+    closest = retrieve(trimmed, limit, allowed, scope.relaxed, keywords);
+    results = isWeakResults(results, trimmed)
+      ? closest
+      : mergeResults(results, closest, limit);
+  }
 
   if (!results.length) {
     return json({
@@ -800,20 +1048,39 @@ async function ask(env, body) {
     });
   }
 
+  const verbatim = (list) => {
+    const fallback = pickFallback(list, trimmed) || list[0];
+    const ordered =
+      fallback === list[0]
+        ? list
+        : [fallback, ...list.filter((result) => result.id !== fallback.id)];
+    return json({
+      answer: fallback.answer,
+      sources: ordered,
+      searchMode: "keyword"
+    });
+  };
+
   if (env.GEMINI_API_KEY) {
     try {
-      const answer = (await generateWithGemini(env, trimmed, results)).trim();
-      if (isUnknownAnswer(answer)) {
+      const answer = (
+        await generateWithGemini(env, trimmed, results, keywords)
+      ).trim();
+      if (!isUnknownAnswer(answer)) {
         return json({
-          answer: UNKNOWN_ANSWER,
-          sources: [],
-          searchMode: "no-answer"
+          answer,
+          sources: results,
+          searchMode: "keyword+gemini"
         });
       }
+      // رفض Gemini مع وجود تطابق قوي في عنوان الباب أو سؤال الفتوى: نعرض
+      // أقرب نصّ بدل «لا أدري»، لأن اختلاف الصياغة ليس غياباً للحكم.
+      if (closest.length) return verbatim(closest);
+      if (strictStrong) return verbatim(results);
       return json({
-        answer,
-        sources: results,
-        searchMode: "keyword+gemini"
+        answer: UNKNOWN_ANSWER,
+        sources: [],
+        searchMode: "no-answer"
       });
     } catch (error) {
       // لا نسقط الطلب: نرجع نصّ أقرب فتوى كما هو.
@@ -821,16 +1088,7 @@ async function ask(env, body) {
     }
   }
 
-  const fallback = pickFallback(results, trimmed) || results[0];
-  const ordered =
-    fallback === results[0]
-      ? results
-      : [fallback, ...results.filter((result) => result.id !== fallback.id)];
-  return json({
-    answer: fallback.answer,
-    sources: ordered,
-    searchMode: "keyword"
-  });
+  return verbatim(results);
 }
 
 // ---------------------------------------------------------------------------
@@ -914,7 +1172,22 @@ export default {
         return json({ results: [], searchMode: "out-of-scope" });
       }
       const results = retrieve(query.trim(), limit, allowed, scope.relaxed);
-      return json({ results, searchMode: "keyword" });
+      let analyzed = results;
+      const keywords = await analyzeQuestion(env, query.trim());
+      if (keywords.length) {
+        const closest = retrieve(
+          query.trim(),
+          limit,
+          allowed,
+          scope.relaxed,
+          keywords
+        );
+        analyzed =
+          isWeakResults(results, query.trim()) && closest.length
+            ? closest
+            : mergeResults(results, closest, limit);
+      }
+      return json({ results: analyzed, searchMode: "keyword" });
     }
 
     if (url.pathname === "/api/ask" && request.method === "POST") {

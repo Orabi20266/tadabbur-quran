@@ -236,12 +236,47 @@ export async function askFatwaRag(
     .filter((source): source is FatwaSource => source !== null)
     .slice(0, MAX_SOURCES);
 
+  const grounded = groundedFatwaAnswer(payload.answer, sources);
   return {
     query,
-    answer: payload.answer,
-    sources,
+    answer: grounded.answer,
+    sources: grounded.sources,
     fetchedAt: Date.now(),
   };
+}
+
+/**
+ * بوابة RAG في العميل: لا تُعرض إلا «لا أدري» بلا مصادر، أو نصّ حرفي مقتposes
+ * من جواب أحد المصادر المسترجعة. أي إجابة لا تجتاز هذا الفحص تُستبدل بـ«لا أدري».
+ * يُطبَّع النصّ للمقارنة فقط، وتُعرض الإجابة بنصّها الأصلي كما وردت.
+ */
+export function groundedFatwaAnswer(
+  answer: string,
+  sources: FatwaSource[],
+): { answer: string; sources: FatwaSource[] } {
+  const value = String(answer ?? '').trim();
+  if (!sources.length || !value || /^لا\s*أ?دري/.test(value)) {
+    return { answer: 'لا أدري', sources: [] };
+  }
+  const key = ragKey(value);
+  if (key.length < 8) return { answer: 'لا أدري', sources: [] };
+  const grounded = sources.some((source) => ragKey(source.answer).includes(key));
+  return grounded ? { answer: value, sources } : { answer: 'لا أدري', sources: [] };
+}
+
+/** تطبيع خفيف للمقارنة الحرفية: يوحّد رسم الحروف ويحذف التشكيل والترقيم. */
+function ragKey(text: string): string {
+  return text
+    .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
 }
 
 /** سطر بيانات مصدر الفتوى: المجلد والباب وصفحات الكتاب. */

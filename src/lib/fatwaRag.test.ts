@@ -3,6 +3,7 @@ import {
   askFatwaRag,
   FatwaError,
   fatwaQuery,
+  groundedFatwaAnswer,
   sourceMeta,
 } from './fatwaRag';
 import type { FatwaSource } from './fatwaRag';
@@ -13,13 +14,13 @@ afterEach(() => {
 });
 
 const GOOD_PAYLOAD = {
-  answer: 'قال الشيخ رحمه الله: …',
+  answer: 'المعنى: بلغوا عني ولو آية واحدة.',
   sources: [
     {
       id: 'vol27_q01',
       question_number: 'س ١',
       question: 'ما مفهوم قول النبي ﷺ: «بلغوا عني ولو آية»؟',
-      answer: 'المعنى: …',
+      answer: 'المعنى: بلغوا عني ولو آية واحدة.',
       metadata: { section: 'أهمية الدعوة', book_pages: [12, 13] },
       source: {
         book_title: 'مجموع فتاوى العثيمين',
@@ -59,7 +60,7 @@ describe('fatwaRag client', () => {
       scholar: 'general',
     });
     expect(result.query).toBe('ما حكم الدعوة؟');
-    expect(result.answer).toBe('قال الشيخ رحمه الله: …');
+    expect(result.answer).toBe('المعنى: بلغوا عني ولو آية واحدة.');
     expect(result.sources).toHaveLength(1);
     expect(result.sources[0].source?.volume).toBe(27);
     expect(result.sources[0].metadata?.book_pages).toEqual([12, 13]);
@@ -150,6 +151,39 @@ describe('fatwaRag client', () => {
     } satisfies Partial<FatwaError>);
   });
 
+  it('replaces any answer not copied verbatim from a source with لا أدري', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          answer: 'حكم مستنبط من عندي وليس في المرجع',
+          sources: [GOOD_PAYLOAD.sources[0]],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('VITE_FATWA_API_URL', 'https://fatwa.example');
+
+    const result = await askFatwaRag('ما حكم الدعوة؟');
+    expect(result.answer).toBe('لا أدري');
+    expect(result.sources).toEqual([]);
+  });
+
+  it('forces لا أدري with no sources when the server sends none', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({ answer: 'إجابة بلا مصادر', sources: [] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('VITE_FATWA_API_URL', 'https://fatwa.example');
+
+    const result = await askFatwaRag('ما حكم الدعوة؟');
+    expect(result.answer).toBe('لا أدري');
+    expect(result.sources).toEqual([]);
+  });
+
   it('lets an abort pass through untouched', async () => {
     vi.stubEnv('VITE_FATWA_API_URL', 'https://fatwa.example');
     vi.stubGlobal(
@@ -185,5 +219,21 @@ describe('fatwaRag display lines', () => {
       'المجلد ٢٧ · الدعوة والأمر بالمعروف والنهي عن المنكر · آداب الدعاة إلى الله عز وجل · ص ٨٨ · رقم السؤال س ٣٤',
     );
     expect(sourceMeta({ id: 'x', question: 'q', answer: 'a' })).toBe('');
+  });
+
+  it('accepts a verbatim excerpt and rejects a paraphrase', () => {
+    const ref: FatwaSource = {
+      id: 's1',
+      question: 'السؤال',
+      answer: 'بَابُ الرِّبَا يَحْرُمُ رِبَا الفَضْلِ فِي مَكِيلٍ.',
+    };
+    expect(groundedFatwaAnswer('يحرم ربا الفضل', [ref])).toEqual({
+      answer: 'يحرم ربا الفضل',
+      sources: [ref],
+    });
+    expect(groundedFatwaAnswer('يحرم ربا الفضل في المكيل والموزون', [ref])).toEqual({
+      answer: 'لا أدري',
+      sources: [],
+    });
   });
 });

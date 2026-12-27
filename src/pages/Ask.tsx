@@ -5,44 +5,33 @@ import {
   CheckCheck,
   ChevronDown,
   Copy,
-  Download,
-  ExternalLink,
   Loader2,
   RefreshCw,
   Send,
   Trash2,
 } from 'lucide-react';
 import { arabicNumber } from '../lib/quran';
-import { askFatwaRag, FatwaError, SCHOLARS, sourceMeta } from '../lib/fatwaRag';
-import type { FatwaAnswerSet, FatwaSource, ScholarKey } from '../lib/fatwaRag';
-import { collectResults } from '../lib/dorar';
-import type { DorarAnswer, DorarHadith, DorarItem } from '../lib/dorar';
-import { getCachedAnswer, offlineAnswers } from '../lib/dorarOffline';
-import type { CachedDorar } from '../lib/dorarOffline';
 import {
-  DISCLAIMER,
-  DORAR_DISCLAIMER,
-  dorarCountLine,
-  missingFor,
-  NO_ANSWER,
-  NO_AUTHENTIC,
-  NOT_FOUND,
-  openingFor,
-  PARTIAL,
-  seedFor,
-  WELCOME,
-} from '../lib/chatLines';
+  askFatwaRag,
+  FatwaError,
+  groundedFatwaAnswer,
+  SCHOLARS,
+  sourceMeta,
+} from '../lib/fatwaRag';
+import type { FatwaAnswerSet, FatwaSource, ScholarKey } from '../lib/fatwaRag';
+import { DISCLAIMER, NO_ANSWER, WELCOME } from '../lib/chatLines';
 
-/** مصدر الجواب تغيّر إلى فتاوى تدبر؛ محادثات المصادر السابقة تُحذف. */
-const STORAGE_KEY = 'tadabbur.ask.v4';
+/**
+ * مصدر الجواب الوحيد في المحادثة هو نظام RAG المبني على الفتاوى المجمّعة:
+ * لا إجابة إلا بنصّ حرفي من أحد المراجع، وإلا «لا أدري» بلا مصادر.
+ */
+const STORAGE_KEY = 'tadabbur.ask.v5';
 /** العالم المختار في قائمة «اسأل» يبقى محفوظاً بين الجلسات. */
 const SCHOLAR_KEY = 'tadabbur.ask.scholar';
-const LEGACY_KEYS = ['tadabbur.ask.v3', 'tadabbur.ask.v2', 'tadabbur.ask.v1'];
+const LEGACY_KEYS = ['tadabbur.ask.v4', 'tadabbur.ask.v3', 'tadabbur.ask.v2', 'tadabbur.ask.v1'];
 const MAX_STORED = 8;
 /** ما يُحفظ من كل جواب في localStorage. */
 const MAX_KEPT = 6;
-/** ما يُعرض قبل «عرض المزيد». */
-const FIRST_VIEW = 3;
 
 type TurnStatus = 'pending' | 'ready' | 'error';
 
@@ -52,12 +41,8 @@ interface Turn {
   /** وقت السؤال، لعرضه في فقاعة المحادثة. */
   at: number;
   status: TurnStatus;
-  /** البحث الجديد يأتي من خدمة fatwa-rag وحدها. */
+  /** الإجابة من خدمة RAG وحدها: نصّ مرجعي حرفي أو «لا أدري». */
   answer?: FatwaAnswerSet;
-  /** الإجابات القديمة المحفوظة من الدرر تبقى قابلة للقراءة دون اتصال. */
-  dorar?: DorarAnswer;
-  /** الإجابة جاءت من المحفوظات لا من الشبكة. */
-  cached?: boolean;
   /** العالم المختار عند السؤال، ليبقى مع إعادة المحاولة. */
   scholar?: ScholarKey;
   error?: string;
@@ -68,12 +53,12 @@ interface Stored {
 }
 
 const SUGGESTIONS = [
+  'حكم الدعوة إلى الله',
   'فضل الدعوة إلى الله',
   'آداب الدعاة إلى الله',
-  'الرفق في الدعوة',
-  'الأمر بالمعروف والنهي عن المنكر',
+  'وسائل الدعوة',
   'الحكمة في الدعوة',
-  'الصبر على أذى الدعوة',
+  'الدعوة في بلاد الكفر',
 ];
 
 const ERROR_TEXT: Record<string, string> = {
@@ -100,12 +85,6 @@ function clock(at: number): string {
   const hours = String(date.getHours()).padStart(2, '0');
   const minutes = String(date.getMinutes()).padStart(2, '0');
   return arabicNumber(`${hours}:${minutes}`);
-}
-
-function gradeTone(grade: string): string {
-  if (/صحيح/.test(grade) && !/ضعيف|ضعف|لا يصح/.test(grade)) return 'is-sahih';
-  if (/حسن/.test(grade) && !/ضعيف|ضعف|لا يصح/.test(grade)) return 'is-hasan';
-  return '';
 }
 
 function newId(): string {
@@ -138,7 +117,7 @@ function isFatwaSource(value: unknown): value is FatwaSource {
   );
 }
 
-/** لا تُقبل محادثة محفوظة إلا إن كانت إجابتها من خدمة الفتاوى. */
+/** لا تُقبل محادثة محفوظة إلا إن كانت إجابتها نصّاً حرفياً من مرجع أو «لا أدري». */
 function normalizeAnswer(answer: unknown): FatwaAnswerSet | undefined {
   if (!answer || typeof answer !== 'object') return undefined;
   const record = answer as Partial<FatwaAnswerSet>;
@@ -146,23 +125,19 @@ function normalizeAnswer(answer: unknown): FatwaAnswerSet | undefined {
   const sources = Array.isArray(record.sources)
     ? record.sources.filter(isFatwaSource).slice(0, MAX_KEPT)
     : [];
-  // إجابة بلا مصادر وبلا نص ليست إجابةً تُعرض.
-  if (!record.answer && sources.length === 0) return undefined;
+  const grounded = groundedFatwaAnswer(record.answer, sources);
+  if (!grounded.answer && sources.length === 0) return undefined;
   return {
     query: typeof record.query === 'string' ? record.query : '',
-    answer: record.answer,
-    sources,
+    answer: grounded.answer,
+    sources: grounded.sources,
     fetchedAt: typeof record.fetchedAt === 'number' ? record.fetchedAt : Date.now(),
   };
 }
 
-function isDorarAnswer(value: unknown): value is DorarAnswer {
-  return Boolean(value && typeof value === 'object' && Array.isArray((value as DorarAnswer).sources));
-}
-
 function loadTurns(): Turn[] {
   try {
-    // مصدر الجواب تغيّر؛ لا نخلط نتائج قديمة من موقع آخر بهذه المحادثة.
+    // مصدر الجواب تغيّر إلى RAG صارم؛ لا نخلط نتائج قديمة بهذه المحادثة.
     for (const key of LEGACY_KEYS) localStorage.removeItem(key);
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
@@ -175,16 +150,13 @@ function loadTurns(): Turn[] {
         }
         if (turn.status !== 'ready' && turn.status !== 'error') return null;
         const answer = normalizeAnswer(turn.answer);
-        const dorar = isDorarAnswer(turn.dorar) ? turn.dorar : undefined;
-        if (turn.status === 'ready' && !answer && !dorar) return null;
+        if (turn.status === 'ready' && !answer) return null;
         return {
           id: turn.id,
           question: turn.question,
           at: typeof turn.at === 'number' ? turn.at : Date.now(),
           status: turn.status,
           answer,
-          dorar,
-          cached: turn.cached === true,
           error: turn.error,
         };
       })
@@ -205,35 +177,12 @@ function saveTurns(turns: Turn[]) {
         if (saved.answer) {
           saved.answer = { ...saved.answer, sources: saved.answer.sources.slice(0, MAX_KEPT) };
         }
-        if (saved.dorar) {
-          saved.dorar = {
-            ...saved.dorar,
-            hadiths: saved.dorar.hadiths.slice(0, MAX_KEPT),
-            sources: saved.dorar.sources.map((source) => ({
-              ...source,
-              hadiths: source.hadiths.slice(0, MAX_KEPT),
-              items: source.items.slice(0, MAX_KEPT),
-            })),
-          };
-        }
         return saved;
       });
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ turns: slim }));
   } catch {
     /* التخزين قد يكون معطّلاً أو ممتلئاً */
   }
-}
-
-function hadithMeta(hadith: DorarHadith): string {
-  return [
-    ['الراوي', hadith.narrator],
-    ['المحدث', hadith.scholar],
-    ['المصدر', hadith.source],
-    ['الرقم', hadith.reference],
-  ]
-    .filter(([, value]) => Boolean(value))
-    .map(([label, value]) => `${label}: ${value}`)
-    .join(' · ');
 }
 
 function Typing() {
@@ -243,91 +192,6 @@ function Typing() {
       <span />
       <span />
     </span>
-  );
-}
-
-function HadithCard({
-  hadith,
-  copyKey,
-  copied,
-  onCopy,
-}: {
-  hadith: DorarHadith;
-  copyKey: string;
-  copied: string | null;
-  onCopy: (key: string, text: string) => void;
-}) {
-  const meta = hadithMeta(hadith);
-  return (
-    <li className="chat-msg is-in chat-hadith">
-      <div className="chat-hadith-head">
-        <span className={`hadith-grade ${gradeTone(hadith.grade)}`}>
-          {hadith.grade || 'حسن'}
-        </span>
-        <button
-          className="chat-mini"
-          type="button"
-          onClick={() => onCopy(copyKey, hadith.text)}
-          aria-label="نسخ نص الحديث"
-        >
-          {copied === copyKey ? (
-            <Check size={13} aria-hidden />
-          ) : (
-            <Copy size={13} aria-hidden />
-          )}
-          {copied === copyKey ? 'نُسخ' : 'نسخ'}
-        </button>
-      </div>
-      <p className="hadith-text" dir="rtl">
-        {hadith.text}
-      </p>
-      {meta ? <p className="chat-hadith-meta">{meta}</p> : null}
-    </li>
-  );
-}
-
-function ExcerptCard({
-  item,
-  expanded,
-  onToggle,
-}: {
-  item: DorarItem;
-  expanded: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <li className={`chat-msg is-in chat-item${expanded ? ' is-open' : ''}`}>
-      <button
-        className="chat-item-body"
-        type="button"
-        onClick={onToggle}
-        aria-expanded={expanded}
-      >
-        <span className={`chat-item-text${expanded ? '' : ' is-clamped'}`}>
-          {item.text}
-        </span>
-        {item.meta ? <span className="chat-item-meta">{item.meta}</span> : null}
-      </button>
-      <div className="chat-item-foot">
-        <a className="chat-mini" href={item.url} target="_blank" rel="noreferrer">
-          في الدرر
-          <ExternalLink size={12} aria-hidden />
-        </a>
-        <button
-          className="chat-mini"
-          type="button"
-          onClick={onToggle}
-          aria-expanded={expanded}
-        >
-          {expanded ? 'أقلّ' : 'توسيع'}
-          <ChevronDown
-            size={13}
-            aria-hidden
-            className={expanded ? 'is-flipped' : undefined}
-          />
-        </button>
-      </div>
-    </li>
   );
 }
 
@@ -427,7 +291,6 @@ function SourceCard({
 
 interface TurnViewProps {
   turn: Turn;
-  seed: number;
   copied: string | null;
   expanded: boolean;
   openItems: Set<string>;
@@ -436,122 +299,8 @@ interface TurnViewProps {
   onToggleItem: (key: string) => void;
 }
 
-/** إجابة محفوظة قديمة من الدرر: تُعرض كما حُفظت، ولا تُبحث بها من جديد. */
-function DorarTurn({
-  turn,
-  seed,
-  copied,
-  expanded,
-  openItems,
-  onCopy,
-  onToggleTurn,
-  onToggleItem,
-}: TurnViewProps & { turn: Turn & { dorar: DorarAnswer } }) {
-  const answer = turn.dorar;
-  const collected = collectResults(answer, 6, 6);
-  const entries: Array<
-    { kind: 'hadith'; hadith: DorarHadith } | { kind: 'excerpt'; item: DorarItem }
-  > = [
-    ...collected.hadiths.map((hadith) => ({ kind: 'hadith' as const, hadith })),
-    ...collected.excerpts.map((item) => ({ kind: 'excerpt' as const, item })),
-  ];
-  const total = entries.length;
-  const visible = expanded ? entries : entries.slice(0, FIRST_VIEW);
-  const hidden = total - visible.length;
-
-  if (!total) {
-    return (
-      <div className="chat-msg is-in is-no-answer">
-        <p className="chat-greeting">{NO_ANSWER}</p>
-        <p className="chat-note">{missingFor(seed)}</p>
-        <p className="chat-note">{NOT_FOUND}</p>
-        <div className="chat-foot-actions">
-          <a
-            className="chat-action"
-            href={answer.moreUrl}
-            target="_blank"
-            rel="noreferrer"
-          >
-            <ExternalLink size={14} aria-hidden />
-            البحث في الدرر
-          </a>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <>
-      <div className="chat-msg is-in">
-        <p className="chat-greeting">{openingFor(seed)}</p>
-        <p>{dorarCountLine(answer.query, total)}</p>
-        {turn.cached ? (
-          <p className="chat-note">من المحفوظات على جهازك — قد لا تكون هذه أحدث نتيجة.</p>
-        ) : null}
-        {!collected.hadiths.length && collected.skippedWeak ? (
-          <p className="chat-warning">{NO_AUTHENTIC}</p>
-        ) : null}
-        {answer.partial ? <p className="chat-note">{PARTIAL}</p> : null}
-        <span className="chat-meta">
-          <time>{clock(turn.at)}</time>
-        </span>
-      </div>
-
-      <ol className="chat-results">
-        {visible.map((entry) =>
-          entry.kind === 'hadith' ? (
-            <HadithCard
-              key={`${turn.id}|h|${entry.hadith.text.slice(0, 24)}`}
-              hadith={entry.hadith}
-              copyKey={`${turn.id}|h|${entry.hadith.text.slice(0, 24)}`}
-              copied={copied}
-              onCopy={onCopy}
-            />
-          ) : (
-            <ExcerptCard
-              key={`${turn.id}|e|${entry.item.url}`}
-              item={entry.item}
-              expanded={openItems.has(`${turn.id}|e|${entry.item.url}`)}
-              onToggle={() => onToggleItem(`${turn.id}|e|${entry.item.url}`)}
-            />
-          ),
-        )}
-      </ol>
-
-      <div className="chat-list-foot">
-        {hidden > 0 || expanded ? (
-          <button className="chat-action" type="button" onClick={onToggleTurn}>
-            <ChevronDown
-              size={14}
-              aria-hidden
-              className={expanded ? 'is-flipped' : undefined}
-            />
-            {expanded ? 'أقلّ' : `عرض المزيد (${arabicNumber(hidden)})`}
-          </button>
-        ) : null}
-        <a
-          className="chat-action"
-          href={answer.moreUrl}
-          target="_blank"
-          rel="noreferrer"
-        >
-          <ExternalLink size={14} aria-hidden />
-          كل النتائج في الدرر
-        </a>
-      </div>
-
-      <div className="chat-msg is-in is-foot">
-        <p className="chat-note">{DORAR_DISCLAIMER}</p>
-        <span className="chat-meta">
-          <time>{clock(turn.at)}</time>
-        </span>
-      </div>
-    </>
-  );
-}
-
 /**
- * إجابة خدمة الفتاوى في رسالة واحدة: نصّ الإجابة وحده، والمصادر خلف زر
+ * إجابة خدمة RAG في رسالة واحدة: نصّ المرجع حرفياً وحده، والمصادر خلف زر
  * «المصادر» داخل الرسالة نفسها. لا ترحيب منفصل ولا سطر عدّ ولا تكرار للنصّ.
  */
 function FatwaTurn({
@@ -591,10 +340,6 @@ function FatwaTurn({
         </div>
 
         <p className="chat-item-text chat-answer-text">{answer.answer || NO_ANSWER}</p>
-
-        {turn.cached ? (
-          <p className="chat-note">من المحفوظات على جهازك — قد لا تكون هذه أحدث نتيجة.</p>
-        ) : null}
 
         <div className="chat-item-foot">
           {total ? (
@@ -648,7 +393,6 @@ function FatwaTurn({
 
 export function Ask() {
   const [turns, setTurns] = useState<Turn[]>(loadTurns);
-  const [saved, setSaved] = useState<CachedDorar[]>(offlineAnswers);
   const [input, setInput] = useState('');
   const [openTurns, setOpenTurns] = useState<Set<string>>(new Set());
   const [openItems, setOpenItems] = useState<Set<string>>(new Set());
@@ -688,7 +432,7 @@ export function Ask() {
 
   const run = useCallback(async (id: string, question: string, chosen: ScholarKey) => {
     const controller = new AbortController();
-    // توليد الإجابة يستغرق وقتاً أطول من البحث: نمهله دقيقة كاملة.
+    // استخراج الإجابة يستغرق وقتاً أطول من البحث: نمهله دقيقة كاملة.
     const timer = window.setTimeout(() => controller.abort(), 60000);
     try {
       const answer = await askFatwaRag(question, {
@@ -699,24 +443,12 @@ export function Ask() {
       setTurns((prev) =>
         prev.map((turn) =>
           turn.id === id
-            ? { ...turn, status: 'ready', answer, dorar: undefined, cached: false, error: undefined }
+            ? { ...turn, status: 'ready', answer, error: undefined }
             : turn,
         ),
       );
     } catch (error) {
       if (!mountedRef.current) return;
-      // البحث الجديد من خدمة الفتاوى فقط؛ المحفوظات القديمة تُعرض عند تعذّر الاتصال.
-      const cached = getCachedAnswer(question);
-      if (cached) {
-        setTurns((prev) =>
-          prev.map((turn) =>
-            turn.id === id
-              ? { ...turn, status: 'ready', answer: undefined, dorar: cached, cached: true, error: undefined }
-              : turn,
-          ),
-        );
-        return;
-      }
       const code =
         (error as Error).name === 'AbortError'
           ? 'timeout'
@@ -764,29 +496,6 @@ export function Ask() {
       void run(turn.id, turn.question, turn.scholar ?? 'general');
     },
     [busy, run],
-  );
-
-  const openCached = useCallback(
-    (entry: CachedDorar) => {
-      if (busy) return;
-      const id = newId();
-      setInput('');
-      setTurns((prev) =>
-        [
-          ...prev,
-          {
-            id,
-            question: entry.query,
-            at: Date.now(),
-            status: 'ready' as const,
-            dorar: entry.answer,
-            cached: true,
-          },
-        ].slice(-MAX_STORED),
-      );
-      inputRef.current?.focus();
-    },
-    [busy],
   );
 
   const clear = useCallback(() => {
@@ -881,33 +590,9 @@ export function Ask() {
         <p className="chat-day" aria-hidden>
           اليوم
         </p>
-        {saved.length ? (
-          <div className="chat-offline-bar">
-            <span className="chat-offline-title">
-              <Download size={14} aria-hidden /> محفوظ للقراءة دون إنترنت
-            </span>
-            <span className="chat-offline-chips">
-              {saved.slice(0, 6).map((entry) => (
-                <button
-                  key={entry.query}
-                  className="chat-offline-chip"
-                  type="button"
-                  onClick={() => openCached(entry)}
-                  disabled={busy}
-                  title={`إجابة محفوظة من الدرر: ${entry.query}`}
-                >
-                  {entry.query}
-                </button>
-              ))}
-            </span>
-            <span className="chat-offline-note">
-              {arabicNumber(saved.length)} إجابة
-            </span>
-          </div>
-        ) : null}
         <p className="chat-notice">
-          الإجابة تُصاغ من الفتاوى المتاحة في المصادر الموثّقة مع ذكر مصادرها،
-          وليست فتوى من عندنا. والمحفوظات القديمة من الدرر تبقى على جهازك.
+          الإجابة منقولة حرفياً من الفتاوى المتاحة في المصادر الموثّقة مع ذكر
+          مصادرها، وليست فتوى من عندنا. فإن لم يوجد جواب في المراجع فالردّ: لا أدري.
         </p>
 
         {turns.length === 0 ? (
@@ -934,10 +619,8 @@ export function Ask() {
         ) : null}
 
         {turns.map((turn) => {
-          const seed = seedFor(turn.id);
           const viewProps: TurnViewProps = {
             turn,
-            seed,
             copied,
             expanded: openTurns.has(turn.id),
             openItems,
@@ -978,15 +661,11 @@ export function Ask() {
                     <time>{clock(turn.at)}</time>
                   </span>
                 </div>
-              ) : turn.dorar ? (
-                <DorarTurn {...viewProps} turn={{ ...turn, dorar: turn.dorar }} />
               ) : turn.answer ? (
                 <FatwaTurn {...viewProps} turn={{ ...turn, answer: turn.answer }} />
               ) : (
                 <div className="chat-msg is-in is-no-answer">
                   <p className="chat-greeting">{NO_ANSWER}</p>
-                  <p className="chat-note">{missingFor(seed)}</p>
-                  <p className="chat-note">{NOT_FOUND}</p>
                 </div>
               )}
             </div>

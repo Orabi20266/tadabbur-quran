@@ -2,15 +2,13 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
-  ChevronLeft,
-  ChevronsLeft,
   CircleAlert,
+  ChevronLeft,
   Eye,
   EyeOff,
   Keyboard,
   ListChecks,
   Mic,
-  MicOff,
   Pause,
   Play,
   Settings2,
@@ -37,10 +35,21 @@ import {
   getSurah,
   normalizeArabic,
   surahs,
-  wordKey,
-  wordsForRange,
   wordsOf,
 } from '../lib/quran';
+import {
+  QURAN_NORMS,
+  QURAN_WORDS,
+  TOTAL_MUSHAF_PAGES,
+  ayahsOfPage,
+  clampPage,
+  firstAyahOfPage,
+  pageAyahLabel,
+  pageOf,
+  pageWordOffset,
+  segmentsOfPage,
+  wordsOfPage,
+} from '../lib/mushaf';
 import { findJump, normalizeToken } from '../lib/align';
 import type {
   DetectorWord,
@@ -59,7 +68,6 @@ import { WordSpan } from '../components/WordSpan';
 import { WordHistoryPanel } from '../components/WordHistoryPanel';
 import { MistakesList } from '../components/MistakesList';
 
-const PAGE = 5;
 /** A jump anchor is this many heard words (2 or 3), never a single word. */
 const JUMP_WINDOW = 3;
 
@@ -77,11 +85,15 @@ export function Reader() {
   const navigate = useNavigate();
 
   const surah = Math.min(114, Math.max(1, Number(surahParam) || 1));
-  const sData = getSurah(surah);
   const ayahParam = Math.min(
-    sData.total_verses,
+    getSurah(surah).total_verses,
     Math.max(1, Number(searchParams.get('ayah')) || 1),
   );
+  // Every screen shows one complete standard mushaf page (1..604). Old links
+  // carrying `?ayah=` simply resolve to the page containing that ayah.
+  const page = searchParams.has('page')
+    ? clampPage(Number(searchParams.get('page')))
+    : pageOf(surah, ayahParam);
 
   const settings = useApp((s) => s.settings);
   const wordStats = useApp((s) => s.wordStats);
@@ -95,8 +107,9 @@ export function Reader() {
   const [statuses, setStatuses] = useState<Record<string, WordStatus>>({});
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState(0);
-  const [blockedWord, setBlockedWord] = useState<DetectorWord | null>(null);
   const [cursor, setCursor] = useState(0);
+  const [startIndex, setStartIndex] = useState(0);
+  const [startWordKey, setStartWordKey] = useState<string | null>(null);
   const [mistakesOpen, setMistakesOpen] = useState(false);
   const [historyWord, setHistoryWord] = useState<string | null>(null);
   /** A hidden word chosen as a new tracking anchor; never shows its text. */
@@ -106,62 +119,37 @@ export function Reader() {
   const [toast, setToast] = useState<string | null>(null);
   const [engine, setEngine] = useState<SpeechEngine>(settings.speechEngine);
   const [startOpen, setStartOpen] = useState(false);
-  const [startAyah, setStartAyah] = useState(ayahParam);
-  const [sessionStart, setSessionStart] = useState<number | null>(null);
+  const [startAyah, setStartAyah] = useState(`${firstAyahOfPage(page).surah}:${firstAyahOfPage(page).ayah}`);
 
-  // A live session can begin at any ayah the reader picks. The page follows
-  // that ayah, so nothing before it is displayed, tracked or counted.
-  const from =
-    phase === 'live' && sessionStart !== null ? sessionStart : ayahParam;
-  const to = Math.min(sData.total_verses, from + PAGE - 1);
+  const segments = useMemo(() => segmentsOfPage(page), [page]);
+  const pageAyahs = useMemo(() => ayahsOfPage(page), [page]);
+  const pageWords = useMemo(() => wordsOfPage(page), [page]);
+  const pageOffset = useMemo(() => pageWordOffset(page), [page]);
+  const wordIndexByKey = useMemo(
+    () => new Map(pageWords.map((w, i) => [w.key, i])),
+    [pageWords],
+  );
+  const startWord = useMemo(
+    () => (startWordKey ? pageWords.find((w) => w.key === startWordKey) : undefined),
+    [pageWords, startWordKey],
+  );
 
   // The sheet may only flag words the reader has already passed; a word still
   // waiting at the cursor has not been recited yet.
-  const historyPosition = useMemo(() => {
-    if (!historyWord) return -1;
-    return wordsForRange(surah, from, to).findIndex((w) => w.key === historyWord);
-  }, [historyWord, surah, from, to]);
+  const historyPosition = historyWord ? wordIndexByKey.get(historyWord) ?? -1 : -1;
 
-  // Every word of the surah, so a restart from another passage can be located
-  // without being limited to the five ayahs on screen.
-  const surahWords = useMemo(
-    () =>
-      wordsForRange(surah, 1, sData.total_verses).map((word) => ({
-        ...word,
-        normalized: normalizeArabic(
-          wordsOf(word.surah, word.ayah)[word.index] ?? '',
-        ),
-      })),
-    [surah, sData.total_verses],
-  );
-  const surahNorms = useMemo(
-    () => surahWords.map((word) => word.normalized),
-    [surahWords],
-  );
-  // Absolute index (inside `surahWords`) of the first word on screen.
-  const pageStartAbs = useMemo(() => {
-    const index = surahWords.findIndex((word) => word.ayah === from);
-    return index < 0 ? 0 : index;
-  }, [surahWords, from]);
-
-  const surahWordsRef = useRef(surahWords);
-  surahWordsRef.current = surahWords;
-  const surahNormsRef = useRef(surahNorms);
-  surahNormsRef.current = surahNorms;
-  const pageStartAbsRef = useRef(pageStartAbs);
-  pageStartAbsRef.current = pageStartAbs;
-  const viewRef = useRef({ surah, from, to, hidden });
-  viewRef.current = { surah, from, to, hidden };
+  const pageWordsRef = useRef(pageWords);
+  pageWordsRef.current = pageWords;
+  const pageOffsetRef = useRef(pageOffset);
+  pageOffsetRef.current = pageOffset;
+  const viewRef = useRef({ page, hidden });
+  viewRef.current = { page, hidden };
   const searchParamsRef = useRef(searchParams);
   searchParamsRef.current = searchParams;
 
   const trackerRef = useRef<TranscriptTracker | null>(null);
   const pausedRef = useRef(false);
-  /**
-   * Tokens heard while the tracker is between pages. The reader recites through
-   * the page boundary without pausing, so anything heard in the moment before
-   * the next page's tracker exists waits here instead of being dropped.
-   */
+  /** Words heard while the tracker is between pages, so recitation never drops. */
   const pendingTokensRef = useRef<string[]>([]);
   /** Last heard words, held to recognise a restart from another position. */
   const jumpBufferRef = useRef<{ raw: string; normalized: string }[]>([]);
@@ -175,26 +163,33 @@ export function Reader() {
     toastTimer.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
 
-  /**
-   * Look for the last two or three heard words somewhere else in the surah.
-   * A pair is only trusted when it is nearly exact and occurs exactly once; a
-   * triple tolerates the small phonetic differences the recogniser introduces.
-   * A match close to the cursor is ordinary recitation, never a jump.
-   */
-  const findJumpTarget = useCallback(
-    (buffer: { raw: string; normalized: string }[]) => {
-      const tracker = trackerRef.current;
-      const norms = surahNormsRef.current;
-      if (!tracker || !norms.length) return null;
-      const cursor = pageStartAbsRef.current + tracker.getCursor();
-      return findJump(
-        buffer.map((entry) => entry.normalized),
-        norms,
-        cursor,
-      );
+  const goPage = useCallback(
+    (next: number) => {
+      const target = clampPage(next);
+      const params = new URLSearchParams(searchParamsRef.current.toString());
+      params.set('page', String(target));
+      params.delete('ayah');
+      params.delete('session');
+      setSearchParams(params, { replace: true });
     },
-    [],
+    [setSearchParams],
   );
+
+  /**
+   * Look for the last two or three heard words anywhere in the Quran. Re-reading
+   * an already-recited part or beginning from another word simply relocates the
+   * cursor; nothing there is counted as a mistake.
+   */
+  const findJumpTarget = useCallback((buffer: { raw: string; normalized: string }[]) => {
+    const tracker = trackerRef.current;
+    if (!tracker) return null;
+    const cursor = pageOffsetRef.current + tracker.getCursor();
+    return findJump(
+      buffer.map((entry) => entry.normalized),
+      QURAN_NORMS,
+      cursor,
+    );
+  }, []);
 
   const handleTokens = useCallback(
     (tokens: string[]) => {
@@ -212,14 +207,13 @@ export function Reader() {
           const jump = findJumpTarget(buffer);
           if (jump) {
             const used = buffer.slice(-jump.used);
-            const target = surahWordsRef.current[jump.start];
-            const view = viewRef.current;
-            if (target && target.ayah >= view.from && target.ayah <= view.to) {
+            const target = QURAN_WORDS[jump.start];
+            const currentPage = viewRef.current.page;
+            if (target && target.page === currentPage) {
               const tracker = trackerRef.current;
               if (tracker?.seekTo(target.key)) {
                 // Re-feed the anchor words at their new place: they were really
-                // recited, so they are revealed and counted, while the passage
-                // between the old cursor and here is not blamed on the reader.
+                // recited, so they are revealed and counted, never blamed.
                 tracker.feed(used.map((entry) => entry.raw));
                 jumpBufferRef.current = [];
                 showToast('انتقلنا إلى موضع تلاوتك — تابع');
@@ -234,21 +228,12 @@ export function Reader() {
                 ...used.map((entry) => entry.raw),
                 ...tokens.slice(index + 1),
               ];
-              // Keep the recorded session range sane when the reader restarts
-              // from an earlier passage than the one the session began at.
-              if (target.ayah < sessionStartRef.current) {
-                sessionStartRef.current = target.ayah;
-              }
+              sessionStartKeyRef.current = target.key;
+              setStartIndex(0);
               setCursor(0);
-              setSessionStart(target.ayah);
-              const params = new URLSearchParams(
-                searchParamsRef.current.toString(),
-              );
-              params.set('ayah', String(target.ayah));
-              params.delete('session');
-              setSearchParams(params, { replace: true });
+              goPage(target.page);
               showToast(
-                `انتقلنا إلى الآية ${arabicNumber(target.ayah)} — تابع التلاوة`,
+                `انتقلنا إلى الصفحة ${arabicNumber(target.page)} — تابع التلاوة`,
               );
               return;
             }
@@ -260,12 +245,11 @@ export function Reader() {
         else tracker.feed([raw]);
       }
     },
-    [findJumpTarget, setSearchParams, showToast],
+    [findJumpTarget, goPage, showToast],
   );
 
   const {
     status: speechStatus,
-    heard,
     supported: speechSupported,
     biasing: speechBiasing,
     start: startSpeech,
@@ -278,8 +262,8 @@ export function Reader() {
 
   const engineRef = useRef<SpeechEngine>(settings.speechEngine);
   const sessionIdRef = useRef<string | null>(null);
-  /** The ayah the session began at, kept across page advances. */
-  const sessionStartRef = useRef(ayahParam);
+  /** First word of the tracked range, kept across page advances. */
+  const sessionStartKeyRef = useRef(pageWords[0]?.key ?? '1:1:0');
   /**
    * Set while the tracker is being rebuilt for the next page, so the effect
    * cleanup does not stop the microphone the reader is still speaking into.
@@ -291,8 +275,8 @@ export function Reader() {
   const ayahsRef = useRef(0);
   const statusesRef = useRef<Record<string, WordStatus>>({});
   const revealedRef = useRef<Record<string, boolean>>({});
-  const ayahCountRef = useRef<Record<number, number>>({});
-  const doneSetRef = useRef<Set<number>>(new Set());
+  const ayahCountRef = useRef<Record<string, number>>({});
+  const doneSetRef = useRef<Set<string>>(new Set());
   const autoStarted = useRef(false);
   const eventRef = useRef<
     (w: DetectorWord, t: EventType, meta?: TrackerMeta) => void
@@ -300,31 +284,27 @@ export function Reader() {
   const doneRef = useRef<() => void>(() => {});
   const finishRef = useRef<() => void>(() => {});
 
+  const firstAyah = firstAyahOfPage(page);
   useEffect(() => {
-    if (phase === 'read') setLastRead(surah, ayahParam);
-  }, [phase, surah, ayahParam]);
-
-  const goAyah = (n: number) => {
-    if (phase === 'live') return;
-    const next = Math.min(sData.total_verses, Math.max(1, n));
-    const params = new URLSearchParams(searchParams);
-    params.set('ayah', String(next));
-    params.delete('session');
-    setSearchParams(params, { replace: true });
-  };
+    if (phase === 'read') {
+      const key = startWordKey ? pageWords.find((w) => w.key === startWordKey) : null;
+      setLastRead(key?.surah ?? firstAyah.surah, key?.ayah ?? firstAyah.ayah);
+    }
+  }, [phase, startWordKey, pageWords, firstAyah.surah, firstAyah.ayah]);
 
   const startSession = useCallback(
-    (requested?: SpeechEngine, requestedStart?: number) => {
+    (requested?: SpeechEngine, requestedStart?: string) => {
       if (sessionIdRef.current) return;
-      const startAt = Math.min(
-        sData.total_verses,
-        Math.max(1, requestedStart ?? ayahParam),
-      );
+      const startKey =
+        requestedStart ??
+        startWordKey ??
+        pageWordsRef.current[0]?.key ??
+        '1:1:0';
       const chosen = requested ?? settings.speechEngine;
       // First live session: the reader chooses where to begin and how to be
       // tracked. Speech recognition may process audio in the cloud.
       if (!requested && !settings.speechConsent) {
-        setStartAyah(startAt);
+        setStartAyah(`${firstAyah.surah}:${firstAyah.ayah}`);
         setStartOpen(true);
         return;
       }
@@ -338,18 +318,15 @@ export function Reader() {
       setStartOpen(false);
       stopSpeech();
 
-      // The session owns its starting ayah. Everything before it is outside the
-      // word list, so it can never be marked as a skipped word or a mistake.
-      setSessionStart(startAt);
-      sessionStartRef.current = startAt;
-      if (startAt !== ayahParam || searchParams.has('session')) {
-        const params = new URLSearchParams(searchParams);
-        params.set('ayah', String(startAt));
-        // The link's one-shot auto-start is consumed; a reload should not
-        // reopen the start sheet.
-        params.delete('session');
-        setSearchParams(params, { replace: true });
-      }
+      // Everything before the chosen word is outside the tracked range, so it
+      // can never be marked as a skipped word or a mistake.
+      const index = Math.max(
+        0,
+        pageWordsRef.current.findIndex((w) => w.key === startKey),
+      );
+      sessionStartKeyRef.current = pageWordsRef.current[index]?.key ?? startKey;
+      setStartIndex(index);
+      setCursor(index);
 
       const id = uid();
       sessionIdRef.current = id;
@@ -367,25 +344,15 @@ export function Reader() {
       setStatuses({});
       setRevealed({});
       setSummary(null);
-      setBlockedWord(null);
       jumpBufferRef.current = [];
       pendingSeekRef.current = null;
-      setCursor(0);
       pausedRef.current = false;
       setPaused(false);
       setHidden(true);
       setLastSessionId(null);
       setPhase('live');
     },
-    [
-      ayahParam,
-      sData.total_verses,
-      searchParams,
-      setSearchParams,
-      settings.speechConsent,
-      settings.speechEngine,
-      stopSpeech,
-    ],
+    [firstAyah.ayah, firstAyah.surah, settings.speechConsent, settings.speechEngine, startWordKey, stopSpeech],
   );
 
   const finishSession = useCallback(() => {
@@ -396,11 +363,15 @@ export function Reader() {
     stopSpeech();
     pausedRef.current = false;
     const endedAt = Date.now();
+    const words = pageWordsRef.current;
+    const startWord = words.find((w) => w.key === sessionStartKeyRef.current);
+    const lastWord = words[words.length - 1];
+    const sameSurah = startWord && lastWord && startWord.surah === lastWord.surah;
     const session: Session = {
       id,
-      surah,
-      fromAyah: sessionStartRef.current,
-      toAyah: to,
+      surah: lastWord?.surah ?? startWord?.surah ?? firstAyah.surah,
+      fromAyah: sameSurah ? startWord.ayah : 1,
+      toAyah: lastWord?.ayah ?? firstAyah.ayah,
       startedAt: startedAtRef.current,
       endedAt,
       hidden,
@@ -421,11 +392,11 @@ export function Reader() {
     setSessionId(null);
     setPhase('read');
     setPaused(false);
-    setBlockedWord(null);
+    setCursor(0);
+    setStartWordKey(null);
     jumpBufferRef.current = [];
     pendingSeekRef.current = null;
-    setCursor(0);
-  }, [hidden, stopSpeech, surah, to]);
+  }, [firstAyah.ayah, firstAyah.surah, hidden, stopSpeech]);
 
   finishRef.current = finishSession;
 
@@ -440,6 +411,7 @@ export function Reader() {
       statusesRef.current = { ...statusesRef.current, [word.key]: type };
       setStatuses(statusesRef.current);
 
+      // A mismatch never halts recitation: colour the word and play one tone.
       if (type === 'wrong' || type === 'tashkeel') playMistakeSound();
 
       // A word recited with a wrong vowel still counts as recited: it moves the
@@ -448,31 +420,30 @@ export function Reader() {
       const firstCounted = countedType && !revealedRef.current[word.key];
 
       if (countedType) {
+        revealedRef.current[word.key] = true;
         if (firstCounted) {
-          revealedRef.current[word.key] = true;
           wordsRef.current += 1;
-          const seen = (ayahCountRef.current[word.ayah] ?? 0) + 1;
-          ayahCountRef.current[word.ayah] = seen;
+          const ayahKey = `${word.surah}:${word.ayah}`;
+          const seen = (ayahCountRef.current[ayahKey] ?? 0) + 1;
+          ayahCountRef.current[ayahKey] = seen;
           if (
             seen === wordsOf(word.surah, word.ayah).length &&
-            !doneSetRef.current.has(word.ayah)
+            !doneSetRef.current.has(ayahKey)
           ) {
-            doneSetRef.current.add(word.ayah);
+            doneSetRef.current.add(ayahKey);
             ayahsRef.current = doneSetRef.current.size;
             showToast(`أتممت الآية ${arabicNumber(word.ayah)}`);
           }
         }
         setRevealed((prev) => (prev[word.key] ? prev : { ...prev, [word.key]: true }));
       }
-      // Correcting a wrong word to "harakat only" is not a second mistake, so
-      // the counter must not move when the word was already flagged.
+      // Correcting a wrong word to "harakat only" is not a second mistake.
       if (type !== 'correct' && prior !== 'wrong' && prior !== 'tashkeel') {
         errorsRef.current += 1;
         setErrors(errorsRef.current);
       }
 
-      // A word that is re-recited correctly resolves its active session
-      // mistake(s), so it must stop counting as an error too.
+      // Re-reading a word correctly resolves its active session mistake(s).
       const resolved =
         type === 'correct'
           ? getState().mistakes.filter(
@@ -505,31 +476,28 @@ export function Reader() {
 
   doneRef.current = () => {
     if (!sessionIdRef.current) return;
-    const view = viewRef.current;
-    // Finishing a page continues on the next one instead of ending the session.
-    // The reader stays in memorisation mode and the new page is hidden as well;
-    // if they stop reciting, nothing advances on its own and the session stays
-    // open until they end it or leave. Reciting past the last page ends it.
-    if (view.to < sData.total_verses) {
-      const next = view.to + 1;
+    const currentPage = viewRef.current.page;
+    // Finishing a full mushaf page continues straight to the next page while
+    // the reader is still reciting; the session ends after page 604.
+    if (currentPage < TOTAL_MUSHAF_PAGES) {
+      const next = currentPage + 1;
       pageAdvanceRef.current = true;
-      setSessionStart(next);
+      sessionStartKeyRef.current = pageWordsRef.current[0]?.key ?? sessionStartKeyRef.current;
+      setStartIndex(0);
       setCursor(0);
-      const params = new URLSearchParams(searchParams);
-      params.set('ayah', String(next));
-      params.delete('session');
-      setSearchParams(params, { replace: true });
-      showToast(`انتهت الصفحة — تابع من الآية ${arabicNumber(next)}`);
+      goPage(next);
+      showToast(`انتهت الصفحة — تابع من الصفحة ${arabicNumber(next)}`);
       return;
     }
     finishRef.current();
   };
 
-  // Tracker lifecycle for the live session. The cursor advances only when the
-  // recogniser reports a word; time and silence never move it.
+  // Tracker lifecycle for the live session: one tracker per full mushaf page.
+  // The cursor advances only when the recogniser reports a word; time and
+  // silence never move it.
   useEffect(() => {
     if (phase !== 'live' || !sessionId) return;
-    const words = wordsForRange(surah, from, to);
+    const words = pageWords;
     const normalized = words.map((w) =>
       normalizeArabic(wordsOf(w.surah, w.ayah)[w.index] ?? ''),
     );
@@ -542,22 +510,19 @@ export function Reader() {
       diacritized,
       detectMistakes: settings.detectMistakes,
       detectTashkeel: settings.detectTashkeel,
-      // Mistakes are shown in red and announced with a tone; they never halt
+      // Mismatches are shown in red/amber with an alert tone; they never halt
       // the session, hold the cursor, or ask the reader to confirm.
       dontProgressUntilFixed: false,
       confirmMistakes: false,
-      // Three consecutive unrecognised words confirm a mistake. The extra word
-      // gives the restart detector a chance to recognise a new starting point
-      // and move there without writing a false error at the old cursor.
-      unknownTolerance: 3,
+      unknownTolerance: 2,
       onEvent: (w, t, meta) => eventRef.current(w, t, meta),
-      onBlocked: (b) => setBlockedWord(b ? lastWordRef.current : null),
+      onBlocked: () => {},
       onDone: () => doneRef.current(),
       onCursor: (i) => setCursor(i),
     });
     trackerRef.current = tracker;
-    // A jump to another page stores the word to land on. Seek before feeding
-    // the words the reader already said, so they are counted at their new place.
+    // Begin at the word the reader chose (or where a jump landed).
+    tracker.seekTo(sessionStartKeyRef.current);
     const seekKey = pendingSeekRef.current;
     if (seekKey) {
       pendingSeekRef.current = null;
@@ -589,7 +554,7 @@ export function Reader() {
     };
     // Session options are captured when the session starts on purpose.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, sessionId, from]);
+  }, [phase, sessionId, page]);
 
   const wrappedEvent = useCallback(
     (w: DetectorWord, t: EventType, meta?: TrackerMeta) => {
@@ -606,10 +571,10 @@ export function Reader() {
       autoStarted.current = true;
       // The reader still chooses where to begin; the sheet opens on the ayah
       // carried by the link and can be changed before anything is tracked.
-      setStartAyah(ayahParam);
+      setStartAyah(`${firstAyah.surah}:${firstAyah.ayah}`);
       setStartOpen(true);
     }
-  }, [ayahParam, searchParams]);
+  }, [firstAyah.ayah, firstAyah.surah, searchParams]);
 
   useEffect(
     () => () => {
@@ -620,12 +585,16 @@ export function Reader() {
       const id = sessionIdRef.current;
       if (id && wordsRef.current > 0) {
         const view = viewRef.current;
+        const words = pageWordsRef.current;
+        const startWord = words.find((w) => w.key === sessionStartKeyRef.current);
+        const last = words[words.length - 1];
+        const sameSurah = startWord && last && startWord.surah === last.surah;
         sessionIdRef.current = null;
         endSession({
           id,
-          surah: view.surah,
-          fromAyah: sessionStartRef.current,
-          toAyah: view.to,
+          surah: last?.surah ?? startWord?.surah ?? firstAyah.surah,
+          fromAyah: sameSurah ? startWord.ayah : 1,
+          toAyah: last?.ayah ?? firstAyah.ayah,
           startedAt: startedAtRef.current,
           endedAt: Date.now(),
           hidden: view.hidden,
@@ -653,11 +622,10 @@ export function Reader() {
 
   const peekNext = () => {
     if (phase !== 'live' || !sessionId) return;
-    const flat = wordsForRange(surah, from, to);
     const position = trackerRef.current?.getCursor() ?? 0;
-    let target: DetectorWord | undefined = flat[position];
+    let target: DetectorWord | undefined = pageWords[position];
     if (!target || revealed[target.key]) {
-      target = flat.find((w) => !revealed[w.key]);
+      target = pageWords.find((w) => !revealed[w.key]);
     }
     if (!target) return;
     peekWord(target);
@@ -684,27 +652,22 @@ export function Reader() {
 
   const peekAyah = () => {
     if (phase !== 'live') return;
-    const current = lastWordRef.current?.ayah ?? from;
-    wordsOf(surah, current).forEach((_, i) => {
-      const key = wordKey(surah, current, i);
+    const current = lastWordRef.current?.ayah ?? firstAyah.ayah;
+    const currentSurah = lastWordRef.current?.surah ?? firstAyah.surah;
+    wordsOf(currentSurah, current).forEach((_, i) => {
+      const key = `${currentSurah}:${current}:${i}`;
       if (revealed[key]) return;
-      peekWord({ key, surah, ayah: current, index: i });
+      peekWord({ key, surah: currentSurah, ayah: current, index: i });
     });
   };
 
-  const retryWord = () => {
-    trackerRef.current?.retry();
-    setBlockedWord(null);
-  };
-
   const stepWord = () => {
-    if (phase !== 'live' || paused || blockedWord) return;
+    if (phase !== 'live' || paused) return;
     trackerRef.current?.step();
   };
 
-
   const markTashkeel = () => {
-    if (phase !== 'live' || paused || blockedWord) return;
+    if (phase !== 'live' || paused) return;
     const word = trackerRef.current?.markTashkeel() ?? null;
     if (!word) {
       showToast(
@@ -735,13 +698,16 @@ export function Reader() {
   };
 
   const openWord = (key: string, isHidden: boolean) => {
+    if (phase !== 'live') {
+      setStartWordKey(key);
+      showToast('اخترت موضع البداية — اضغط «تلاوة من الذاكرة» للبدء منه');
+      return;
+    }
     if (isHidden) setSeekWord(key);
     else setHistoryWord(key);
   };
 
-  const retryMic = () => {
-    startSpeech();
-  };
+  const retryMic = () => startSpeech();
 
   const switchToManual = () => {
     engineRef.current = 'manual';
@@ -750,23 +716,16 @@ export function Reader() {
     stopSpeech();
   };
 
-  const chooseEngine = (choice: SpeechEngine) => {
-    const startAt = Math.min(
-      sData.total_verses,
-      Math.max(1, startAyah || ayahParam),
-    );
-    startSession(choice, startAt);
+  const chooseEngine = (choice: SpeechEngine, startKey?: string) => {
+    startSession(choice, startKey ?? startWordKey ?? undefined);
   };
 
   const openStart = () => {
-    setStartAyah(from);
+    setStartAyah(`${firstAyah.surah}:${firstAyah.ayah}`);
     setStartOpen(true);
   };
 
-  const flatWords = useMemo(
-    () => wordsForRange(surah, from, to),
-    [surah, from, to],
-  );
+  const flatWords = pageWords;
   const currentKey = phase === 'live' ? flatWords[cursor]?.key : undefined;
   const currentWord = phase === 'live' ? flatWords[cursor] : undefined;
   const lettersWord = currentWord
@@ -790,9 +749,6 @@ export function Reader() {
     (s) => new Date(s.startedAt).toISOString().slice(0, 10) === today,
   );
 
-  const ayahs = [];
-  for (let a = from; a <= to; a++) ayahs.push(a);
-
   const manualMode = engine === 'manual';
   const speechUnavailable =
     speechStatus === 'denied' ||
@@ -802,19 +758,15 @@ export function Reader() {
 
   let statusLabel: string;
   if (paused) statusLabel = 'متوقفة مؤقتاً';
-  else if (manualMode) statusLabel = 'تتبّع يدوي — كلمة بعد كلمة';
+  else if (manualMode) statusLabel = 'تتبّع يدوي';
   else if (speechStatus === 'starting' || speechStatus === 'idle')
-    statusLabel = 'جارٍ تشغيل التعرّف الصوتي…';
+    statusLabel = 'جارٍ تشغيل الصوت…';
   else if (speechStatus === 'listening') statusLabel = 'تستمع إلى تلاوتك…';
-  else if (speechStatus === 'denied')
-    statusLabel = 'إذن الميكروفون مرفوض — التقدّم يدوي';
-  else if (speechStatus === 'unsupported')
-    statusLabel = 'التعرّف الصوتي غير متاح — التقدّم يدوي';
-  else statusLabel = 'تعذّر التعرّف الصوتي — التقدّم يدوي';
+  else if (speechStatus === 'denied') statusLabel = 'إذن الميكروفون مرفوض';
+  else statusLabel = 'التعرّف الصوتي غير متاح';
 
   const stepDisabled =
     paused ||
-    !!blockedWord ||
     (!manualMode && (speechStatus === 'starting' || speechStatus === 'listening'));
 
   return (
@@ -824,11 +776,9 @@ export function Reader() {
           <ArrowRight size={20} />
         </button>
         <button className="reader-title" onClick={() => setNavOpen(true)}>
-          <strong>{sData.name}</strong>
+          <strong>{pageAyahLabel(page)}</strong>
           <small className="muted">
-            {phase === 'live'
-              ? `جلسة حفظ · الآيات ${arabicNumber(from)}–${arabicNumber(to)}`
-              : `الآيات ${arabicNumber(from)}–${arabicNumber(to)}`}
+            الصفحة {arabicNumber(page)} من {arabicNumber(TOTAL_MUSHAF_PAGES)}
           </small>
         </button>
         <Link className="icon-btn" to="/settings" aria-label="الإعدادات">
@@ -849,9 +799,6 @@ export function Reader() {
             aria-hidden
           />
           <span>{statusLabel}</span>
-          <span className="engine-badge">
-            {manualMode ? 'يدوي' : 'تعرّف المتصفح'}
-          </span>
           <span className="spacer" />
           {settings.detectTashkeel ? (
             <button
@@ -866,42 +813,39 @@ export function Reader() {
             </button>
           ) : null}
           <span className="mono">{arabicNumber(errors)} خطأ</span>
+          <button
+            className="link-btn"
+            onClick={() => setHidden((h) => !h)}
+            aria-label={hidden ? 'إظهار الآيات' : 'إخفاء الآيات'}
+          >
+            {hidden ? <Eye size={15} /> : <EyeOff size={15} />}
+          </button>
         </div>
       ) : (
         <div className="page-nav">
           <button
             className="icon-btn"
-            onClick={() => goAyah(from - PAGE)}
-            disabled={from <= 1}
-            aria-label="الآيات السابقة"
+            onClick={() => goPage(page - 1)}
+            disabled={page <= 1}
+            aria-label="الصفحة السابقة"
           >
             <ChevronLeft size={20} style={{ transform: 'scaleX(-1)' }} />
           </button>
-          <div className="page-dots" aria-hidden>
-            {Array.from({ length: Math.min(sData.total_verses, 7) }).map((_, i) => {
-              const target = Math.max(1, Math.min(sData.total_verses, from - 6 + i));
-              return (
-                <span key={i} className={target >= from && target <= to ? 'on' : ''} />
-              );
-            })}
-          </div>
+          <span className="page-indicator">
+            {startWord
+              ? `البداية: ${wordsOf(startWord.surah, startWord.ayah)[startWord.index]}`
+              : `صفحة ${arabicNumber(page)}`}
+          </span>
           <button
             className="icon-btn"
-            onClick={() => goAyah(to + 1)}
-            disabled={to >= sData.total_verses}
-            aria-label="الآيات التالية"
+            onClick={() => goPage(page + 1)}
+            disabled={page >= TOTAL_MUSHAF_PAGES}
+            aria-label="الصفحة التالية"
           >
             <ChevronLeft size={20} />
           </button>
         </div>
       )}
-
-      {phase === 'live' && !manualMode && heard ? (
-        <div className="heard-line" dir="rtl">
-          <span className="muted small">سمعنا:</span>
-          <span>{heard}</span>
-        </div>
-      ) : null}
 
       {phase === 'live' && lettersWord ? (
         <div className="letters-hint" dir="rtl">
@@ -912,47 +856,22 @@ export function Reader() {
         </div>
       ) : null}
 
-      {phase === 'live' && manualMode ? (
-        <div className="mode-banner">
-          <Keyboard size={17} aria-hidden />
-          <span>
-            التتبّع اليدوي: اضغط «الكلمة التالية» بعد كل كلمة تقرؤها. لا يتقدّم
-            التتبّع من تلقاء نفسه.
-          </span>
-        </div>
-      ) : null}
-
       {phase === 'live' && micOff ? (
         <div className="mic-banner" role="alert">
-          <MicOff size={17} aria-hidden />
           <span>
             {speechStatus === 'denied'
-              ? 'لم نتمكن من الوصول إلى الميكروفون — لن يتقدّم التتبّع من تلقاء نفسه.'
-              : speechStatus === 'unsupported'
-                ? 'التعرّف الصوتي غير متاح في هذا المتصفح — لن يتقدّم التتبّع من تلقاء نفسه.'
-                : 'تعذّر التعرّف الصوتي الآن — لن يتقدّم التتبّع من تلقاء نفسه.'}{' '}
-            يمكنك المتابعة بالتتبّع اليدوي: كلمة واحدة لكل ضغطة.
+              ? 'لم نتمكن من الوصول إلى الميكروفون.'
+              : 'التعرّف الصوتي غير متاح الآن.'}{' '}
+            يمكنك المتابعة يدوياً.
           </span>
           <div className="banner-actions">
             <button className="btn btn-sm btn-secondary" onClick={retryMic}>
               إعادة المحاولة
             </button>
             <button className="btn btn-sm btn-primary" onClick={switchToManual}>
-              التتبّع اليدوي
+              يدوي
             </button>
           </div>
-        </div>
-      ) : null}
-
-      {phase === 'live' && blockedWord ? (
-        <div className="block-banner" role="alert">
-          <span>
-            توقّفنا عند كلمة «{wordsOf(blockedWord.surah, blockedWord.ayah)[blockedWord.index]}»
-            — أعد تلاوتها ثم تابع.
-          </span>
-          <button className="btn btn-sm btn-primary" onClick={retryWord}>
-            أعدت تلاوتها
-          </button>
         </div>
       ) : null}
 
@@ -960,75 +879,69 @@ export function Reader() {
         <article
           className={`mushaf${hidden && phase === 'live' ? ' is-hidden-mode' : ''}`}
           style={{ fontSize: `${settings.fontSize}px` }}
-          aria-label={`سورة ${sData.name}`}
+          aria-label={`صفحة ${page} من المصحف`}
         >
           <header className="mushaf-page-head">
-            <div className="mushaf-page-title">
-              <span className="mushaf-rule" aria-hidden />
-              <h2>{sData.name}</h2>
-              <span className="mushaf-rule" aria-hidden />
-            </div>
-            <small>
-              الآيات {arabicNumber(from)}–{arabicNumber(to)}
-            </small>
+            <h2>{pageAyahLabel(page)}</h2>
+            <small>صفحة {arabicNumber(page)}</small>
           </header>
 
-          {surah !== 1 && surah !== 9 ? (
-            <p className="bismillah">بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ</p>
-          ) : null}
-
-          {ayahs.map((a) => (
-            <div className="ayah" id={`ayah-${a}`} key={a}>
-              {wordsOf(surah, a).map((w, i) => {
-                const key = wordKey(surah, a, i);
-                const status = statuses[key] ?? 'neutral';
-                const hist = settings.highlightHistory
-                  ? highlightLevel(wordStats[key])
-                  : 'none';
-                const isHidden =
-                  phase === 'live' &&
-                  hidden &&
-                  !revealed[key] &&
-                  status !== 'wrong' &&
-                  status !== 'tashkeel';
-                return (
-                  <Fragment key={key}>
-                    <WordSpan
-                      text={w}
-                      status={status}
-                      hidden={isHidden}
-                      history={hist}
-                      active={lastWordRef.current?.key === key}
-                      current={currentKey === key}
-                      interactive
-                      seekable={phase === 'live' && !paused}
-                      onOpen={() => openWord(key, isHidden)}
-                    />{' '}
-                  </Fragment>
-                );
-              })}
-              {settings.hideAyahMarkers && phase === 'live' ? null : (
-                <span className="ayah-marker" aria-label={`الآية ${a}`}>
-                  {arabicNumber(a)}
-                </span>
-              )}
-            </div>
-          ))}
+          {segments.map(([s, from, to], segIndex) => {
+            const prev = segIndex > 0 ? segments[segIndex - 1][0] : null;
+            const newSurah = prev !== s;
+            return (
+              <Fragment key={`${s}:${from}`}>
+                {newSurah && segments.length > 1 ? (
+                  <h3 className="mushaf-surah-head">{getSurah(s).name}</h3>
+                ) : null}
+                {newSurah && s !== 1 && s !== 9 ? (
+                  <p className="bismillah">بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ</p>
+                ) : null}
+                {Array.from({ length: to - from + 1 }, (_, i) => from + i).map(
+                  (a) => (
+                    <div className="ayah" id={`ayah-${s}-${a}`} key={`${s}:${a}`}>
+                      {wordsOf(s, a).map((w, i) => {
+                        const key = `${s}:${a}:${i}`;
+                        const index = wordIndexByKey.get(key) ?? -1;
+                        const status = statuses[key] ?? 'neutral';
+                        const hist = settings.highlightHistory
+                          ? highlightLevel(wordStats[key])
+                          : 'none';
+                        const isHidden =
+                          phase === 'live' &&
+                          hidden &&
+                          index >= startIndex &&
+                          !revealed[key] &&
+                          status !== 'wrong' &&
+                          status !== 'tashkeel';
+                        return (
+                          <Fragment key={key}>
+                            <WordSpan
+                              text={w}
+                              status={status}
+                              hidden={isHidden}
+                              history={hist}
+                              active={lastWordRef.current?.key === key}
+                              current={currentKey === key}
+                              interactive
+                              seekable={phase === 'live' && !paused}
+                              onOpen={() => openWord(key, isHidden)}
+                            />{' '}
+                          </Fragment>
+                        );
+                      })}
+                      {settings.hideAyahMarkers && phase === 'live' ? null : (
+                        <span className="ayah-marker" aria-label={`الآية ${a}`}>
+                          {arabicNumber(a)}
+                        </span>
+                      )}
+                    </div>
+                  ),
+                )}
+              </Fragment>
+            );
+          })}
         </article>
-
-        <div className="mushaf-foot">
-          <span className="muted small">
-            {phase === 'live' && hidden
-              ? 'الآيات مخفية — الأخطاء تظهر بالأحمر والحركات بالكهرماني'
-              : 'اضغط أي كلمة لعرض سجلها'}
-          </span>
-          {phase === 'live' ? (
-            <button className="link-btn" onClick={() => setHidden((h) => !h)}>
-              {hidden ? <Eye size={15} /> : <EyeOff size={15} />}
-              {hidden ? 'أظهر الآيات' : 'أخفِ الآيات'}
-            </button>
-          ) : null}
-        </div>
       </main>
 
       <footer className={`reader-bar${phase === 'live' ? ' is-live' : ''}`}>
@@ -1078,7 +991,7 @@ export function Reader() {
               <ChevronLeft size={22} />
             </button>
             <button className="icon-btn" onClick={peekAyah} aria-label="اكشف بقية الآية">
-              <ChevronsLeft size={22} />
+              <span className="peek-all">آية</span>
             </button>
             <button
               className="mic-btn is-live"
@@ -1110,32 +1023,34 @@ export function Reader() {
           <div className="start-ayah">
             <span className="range-copy">
               <strong>ابدأ من الآية</strong>
-              <small className="muted">لن تُعدّ الآيات قبلها أخطاءً</small>
+              <small className="muted">أو اضغط أي كلمة في الصفحة لتبدأ منها</small>
             </span>
-            <input
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={sData.total_verses}
-              value={startAyah || ''}
-              onChange={(e) =>
-                setStartAyah(e.target.value === '' ? 0 : Number(e.target.value))
-              }
+            <select
+              value={startAyah}
+              onChange={(e) => setStartAyah(e.target.value)}
               aria-label="آية بداية الجلسة"
-            />
+            >
+              {pageAyahs.map(({ surah: s, ayah: a }) => (
+                <option key={`${s}:${a}`} value={`${s}:${a}`}>
+                  {getSurah(s).name} · {arabicNumber(a)}
+                </option>
+              ))}
+            </select>
           </div>
+          {startWordKey ? (
+            <p className="muted small">
+              موضع البداية المختار: «
+              {(() => {
+                const w = pageWords.find((pw) => pw.key === startWordKey);
+                return w ? wordsOf(w.surah, w.ayah)[w.index] : '';
+              })()}
+              »
+            </p>
+          ) : null}
           <p className="muted small">
-            تبدأ الجلسة من الآية{' '}
-            {arabicNumber(Math.min(sData.total_verses, Math.max(1, startAyah || ayahParam)))} إلى{' '}
-            {arabicNumber(
-              Math.min(
-                sData.total_verses,
-                Math.max(1, startAyah || ayahParam) + PAGE - 1,
-              ),
-            )}
-            . الآيات قبل آية البداية لا تُحتسب أخطاءً.
+            تتبع الصفحة كاملة، ويبدأ من الموضع الذي تختاره. إن بدأت من كلمة أخرى
+            أو عدت لتعيد قراءة جزء مقروء، ينتقل التتبّع إليه بلا خطأ.
           </p>
-
           {!settings.speechConsent ? (
             <p>
               التتبّع الصوتي يستخدم محرّك التعرّف في متصفحك. قد يعالج المتصفح الصوت
@@ -1145,47 +1060,45 @@ export function Reader() {
             </p>
           ) : null}
           <p className="muted small">
-            لا يتقدّم التتبّع بالمؤقّت أو الصمت: كل كلمة تُفتح فقط عندما يسمعها
-            المحرّك. وإن تعذّر الميكروفون، تضغط «الكلمة التالية» بعد كل كلمة.
-          </p>
-          <p className="muted small">
-            الخطأ لا يوقف تلاوتك: تظهر الكلمة بالأحمر مع تنبيه صوتي، ثم تتابع.
-            وإذا بدأت التلاوة من موضع آخر في السورة، ينتقل التتبّع إليه تلقائياً.
-          </p>
-          <p className="muted small">
-            محرّك المتصفح عامّ وليس مدرّباً على التلاوة، وقد يخطئ في موضعه. يمكنك
-            أيضاً الضغط على الكلمة التي وصلت إليها ثم «تابع التتبّع من هذه الكلمة»،
-            ولا يُحتسب ذلك خطأً.
+            عند الاختلاف لا يتوقّف التتبّع: تتلوّن الكلمة ويُصدر تنبيه صوتي، ثم
+            تتابع التلاوة.
           </p>
           {speechBiasing ? (
             <p className="muted small">
-              محرّكك يقبل توجيه السماع، فنمرّر إليه كلمات الآية القادمة فقط
-              ليتعرّف على الألفاظ القرآنية النادرة قبل أن يخمّنها. التوجيه لا
-              يفتح كلمة ولا يحرّك المؤشّر.
+              نمرّر للمتصفح الكلمات القادمة من الصفحة فقط ليتعرّف على الألفاظ
+              القرآنية؛ التوجيه لا يفتح كلمة ولا يحرّك المؤشّر.
             </p>
           ) : null}
 
-          <button
-            className="btn btn-primary wide"
-            onClick={() => chooseEngine('browser')}
-            disabled={!speechSupported}
-          >
-            <Mic size={18} aria-hidden /> ابدأ بالتعرّف الصوتي
-          </button>
-          {!speechSupported ? (
-            <p className="muted small center">
-              هذا المتصفح لا يوفّر التعرّف الصوتي، لذا سيعمل التتبّع اليدوي فقط.
-            </p>
-          ) : null}
-          <button
-            className="btn btn-secondary wide"
-            onClick={() => chooseEngine('manual')}
-          >
-            <Keyboard size={18} aria-hidden /> ابدأ بالتتبّع اليدوي
-          </button>
-          <p className="muted small center">
-            يمكنك تغيير طريقة التتبّع لاحقاً من الإعدادات أو أثناء الجلسة.
-          </p>
+          {(() => {
+            const [s, a] = startAyah.split(':').map(Number);
+            const startKey =
+              pageWords.find((w) => w.surah === s && w.ayah === a)?.key ??
+              startWordKey ??
+              pageWords[0]?.key;
+            return (
+              <>
+                <button
+                  className="btn btn-primary wide"
+                  onClick={() => chooseEngine('browser', startKey)}
+                  disabled={!speechSupported}
+                >
+                  <Mic size={18} aria-hidden /> ابدأ بالتعرّف الصوتي
+                </button>
+                {!speechSupported ? (
+                  <p className="muted small center">
+                    هذا المتصفح لا يوفّر التعرّف الصوتي، لذا سيعمل التتبّع اليدوي فقط.
+                  </p>
+                ) : null}
+                <button
+                  className="btn btn-secondary wide"
+                  onClick={() => chooseEngine('manual', startKey)}
+                >
+                  <Keyboard size={18} aria-hidden /> ابدأ بالتتبّع اليدوي
+                </button>
+              </>
+            );
+          })()}
         </div>
       </Sheet>
 
@@ -1253,8 +1166,7 @@ export function Reader() {
                 <Crosshair size={16} aria-hidden /> تابع التتبّع من هذه الكلمة
               </button>
               <p className="muted small center">
-                ينتقل المؤشّر إلى هنا دون تسجيل خطأ ودون تغيير عدّاد الأخطاء، ثم
-                تابع التلاوة بصوتك.
+                ينتقل المؤشّر إلى هنا دون تسجيل خطأ، ثم تابع التلاوة بصوتك.
               </p>
             </div>
           );
@@ -1266,8 +1178,8 @@ export function Reader() {
           <label>
             السورة
             <select
-              value={surah}
-              onChange={(e) => navigate(`/read/${e.target.value}?ayah=1`)}
+              value={firstAyah.surah}
+              onChange={(e) => goPage(pageOf(Number(e.target.value), 1))}
             >
               {surahs.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -1277,17 +1189,17 @@ export function Reader() {
             </select>
           </label>
           <label>
-            الآية
+            الصفحة
             <input
               type="number"
               min={1}
-              max={sData.total_verses}
-              value={from}
-              onChange={(e) => goAyah(Number(e.target.value) || 1)}
+              max={TOTAL_MUSHAF_PAGES}
+              value={page}
+              onChange={(e) => goPage(Number(e.target.value) || 1)}
             />
           </label>
         </div>
-        <p className="muted small">اختر السورة ثم الآية. يمكنك أيضاً استخدام صفحة الحفظ.</p>
+        <p className="muted small">كل صفحة تعرض صفحة المصحف كاملة من ١ إلى ٦٠٤.</p>
       </Sheet>
 
       <Sheet

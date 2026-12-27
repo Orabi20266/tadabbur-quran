@@ -621,3 +621,57 @@ describe('recogniser biasing', () => {
     expect(yasin.tracker.biasPhrases(1)[0]).toBe('ياسين');
   });
 });
+
+describe('non-blocking recitation correction', () => {
+  it('begins tracking at the word where the reader starts', () => {
+    const h = makeTracker();
+    expect(h.tracker.seekTo(allWords[5].key)).toBe(true);
+    expect(h.cursor()).toBe(5);
+    expect(h.events).toHaveLength(0);
+    h.tracker.feed(spoken.slice(5, 8));
+    expect(h.events.map((e) => e.key)).toEqual([
+      allWords[5].key,
+      allWords[6].key,
+      allWords[7].key,
+    ]);
+    expect(h.events.every((e) => e.type === 'correct')).toBe(true);
+    expect(h.blocked()).toBe(false);
+  });
+
+  it('flags a differing word with an event but never stops or holds the cursor', () => {
+    const h = makeTracker();
+    // The reader says two wrong words in place of the expected one, then
+    // continues; the mismatch is reported as `wrong` (red + alert tone) and
+    // the cursor keeps advancing without a confirmation or a halt.
+    h.tracker.feed(['سيارة', 'طائرة', spoken[1], spoken[2], spoken[3]]);
+    expect(h.events.map((e) => e.type)).toEqual([
+      'wrong',
+      'correct',
+      'correct',
+      'correct',
+    ]);
+    expect(h.blocked()).toBe(false);
+    expect(h.cursor()).toBe(4);
+  });
+
+  it('treats stopping and re-reading already recited words as no error', () => {
+    const h = makeTracker();
+    h.tracker.feed(spoken.slice(0, 8));
+    expect(h.events.every((e) => e.type === 'correct')).toBe(true);
+    // Repeat an earlier phrase after a pause.
+    h.tracker.feed([spoken[5], spoken[6], spoken[7]]);
+    expect(h.events.filter((e) => e.type === 'wrong')).toHaveLength(0);
+    expect(h.blocked()).toBe(false);
+    expect(h.cursor()).toBe(8);
+  });
+
+  it('clears an earlier mismatch when the word is recited correctly again', () => {
+    const h = makeTracker();
+    h.tracker.feed(['سيارة', 'طائرة']);
+    expect(h.events.map((e) => e.type)).toEqual(['wrong']);
+    h.tracker.feed([spoken[0], spoken[1]]);
+    expect(h.events.slice(1).map((e) => e.type)).toEqual(['correct', 'correct']);
+    expect(h.cursor()).toBe(2);
+    expect(h.blocked()).toBe(false);
+  });
+});

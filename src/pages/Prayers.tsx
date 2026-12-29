@@ -25,7 +25,7 @@ import {
   updatePrayerTimes,
   useApp,
 } from '../lib/store';
-import { CALCULATION_METHODS, calculatePrayerTimes } from '../lib/prayerTimes';
+import { fetchPrayerTimes } from '../lib/prayerTimesApi';
 import {
   checkIn,
   createGroup,
@@ -47,8 +47,6 @@ import {
 } from '../lib/prayerReminders';
 import type {
   DailyPrayerLog,
-  PrayerAsrSchool,
-  PrayerCalculationMethod,
   PrayerId,
   PrayerRecord,
   PrayerStatus,
@@ -130,6 +128,7 @@ export function Prayers() {
   const [selected, setSelected] = useState<PrayerId>('fajr');
   const [editingTimes, setEditingTimes] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [fetchingTimes, setFetchingTimes] = useState(false);
   const [locationError, setLocationError] = useState('');
   const [reminderNote, setReminderNote] = useState('');
   const [reminderBanner, setReminderBanner] = useState<PrayerId | null>(null);
@@ -162,24 +161,9 @@ export function Prayers() {
   const missedCount = records.filter((r) => r.record.status === 'missed').length;
   const lateCount = records.filter((r) => r.record.status === 'late').length;
 
-  // Recalculate the five daily times whenever location, method or day changes.
-  useEffect(() => {
-    if (!prayerLocation.auto || prayerLocation.lat === undefined || prayerLocation.lon === undefined) return;
-    const calculated = calculatePrayerTimes(new Date(), {
-      lat: prayerLocation.lat,
-      lon: prayerLocation.lon,
-      method: prayerLocation.method,
-      asr: prayerLocation.asr,
-      timezoneOffsetMinutes: -new Date().getTimezoneOffset(),
-    });
-    if (calculated && !timesEqual(calculated, prayerTimes)) {
-      updatePrayerTimes(calculated);
-    }
-  }, [prayerLocation, day, prayerTimes]);
-
   const locate = useCallback(() => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setLocationError('المتصفح لا يدعم تحديد الموقع؛ يمكنك إدخال المواقيت يدوياً.');
+      setLocationError('الجهاز لا يدعم تحديد الموقع؛ يمكنك إدخال المواقيت يدوياً.');
       return;
     }
     setLocating(true);
@@ -188,7 +172,6 @@ export function Prayers() {
       (pos) => {
         setLocating(false);
         updatePrayerLocation({
-          auto: true,
           lat: pos.coords.latitude,
           lon: pos.coords.longitude,
           label: 'موقعي الحالي',
@@ -197,18 +180,46 @@ export function Prayers() {
       },
       () => {
         setLocating(false);
-        setLocationError('تعذّر تحديد الموقع. اسمح بالإذن من المتصفح أو حدد المواقيت يدوياً.');
+        setLocationError('تعذّر تحديد الموقع. اسمح بالإذن من المتصفح أو عدّل المواقيت يدوياً.');
       },
       { enableHighAccuracy: false, timeout: 12000, maximumAge: 600000 },
     );
   }, []);
 
-  // Request location automatically when auto mode is on and no coordinates exist.
+  // Ask for location once when no coordinates are saved yet.
   useEffect(() => {
-    if (prayerLocation.auto && prayerLocation.lat === undefined && !locating && !locationError) {
+    if (
+      prayerLocation.lat === undefined &&
+      prayerLocation.lon === undefined &&
+      !locating &&
+      !locationError
+    ) {
       locate();
     }
-  }, [prayerLocation.auto, prayerLocation.lat, locate, locating, locationError]);
+  }, [prayerLocation.lat, prayerLocation.lon, locate, locating, locationError]);
+
+  // Fetch today's five times online whenever the coordinates or day change.
+  useEffect(() => {
+    const { lat, lon } = prayerLocation;
+    if (lat === undefined || lon === undefined) return;
+    let cancelled = false;
+    setFetchingTimes(true);
+    setLocationError('');
+    fetchPrayerTimes(lat, lon, new Date())
+      .then((times) => {
+        if (cancelled) return;
+        if (!timesEqual(times, prayerTimes)) updatePrayerTimes(times);
+      })
+      .catch(() => {
+        if (!cancelled) setLocationError('تعذّر جلب المواقيت من الإنترنت. تحقق من الاتصال ثم أعد المحاولة.');
+      })
+      .finally(() => {
+        if (!cancelled) setFetchingTimes(false);
+      });
+    return () => { cancelled = true; };
+    // Deliberately keyed on location and day, not on the stored times.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prayerLocation.lat, prayerLocation.lon, day]);
 
   const refreshBoard = useCallback(async (code: string) => {
     try {
@@ -294,7 +305,6 @@ export function Prayers() {
 
   const editTime = (id: PrayerId, value: string) => {
     updatePrayerTimes({ [id]: value });
-    if (prayerLocation.auto) updatePrayerLocation({ auto: false });
   };
 
   const toggleReminders = async () => {
@@ -410,65 +420,37 @@ export function Prayers() {
         </div>
       </section>
 
-      {/* Automatic times from the device's location */}
+      {/* Location-based times fetched online */}
       <section className="card" style={{ padding: 16 }}>
         <div className="row wrap" style={{ gap: 10 }}>
-          <div className="row" style={{ gap: 8 }}>
-            <Globe2 size={18} aria-hidden />
-            <div>
-              <strong>المواقيت التلقائية حسب الموقع</strong>
-              <p className="muted small" style={{ marginTop: 2 }}>
-                {prayerLocation.auto
-                  ? prayerLocation.lat !== undefined
-                    ? `${prayerLocation.label ?? 'موقعك الحالي'} · ${prayerLocation.lat.toFixed(2)}, ${prayerLocation.lon?.toFixed(2)}`
-                    : 'بانتظار تحديد الموقع…'
-                  : 'تُستخدم المواقيت اليدوية'}
-              </p>
-            </div>
+          <Globe2 size={18} aria-hidden />
+          <div>
+            <strong>المواقيت حسب موقعك</strong>
+            <p className="muted small" style={{ marginTop: 2 }}>
+              {locating
+                ? 'جارٍ تحديد موقعك…'
+                : fetchingTimes
+                  ? 'جارٍ جلب مواعيد الصلاة من الإنترنت…'
+                  : prayerLocation.lat !== undefined
+                    ? 'تم جلب المواعيد لموقعك الحالي'
+                    : 'بانتظار تحديد الموقع…'}
+            </p>
           </div>
           <div className="spacer" />
-          <label className="toggle-inline">
-            <input
-              type="checkbox"
-              checked={prayerLocation.auto}
-              onChange={(e) => updatePrayerLocation({ auto: e.target.checked })}
-            />
-            <span>تلقائي</span>
-          </label>
+          <button
+            type="button"
+            className="btn btn-secondary small-btn"
+            onClick={locate}
+            disabled={locating || fetchingTimes}
+          >
+            <RefreshCw size={14} aria-hidden />
+            {locating || fetchingTimes ? 'جارٍ التحديث…' : 'تحديث الموقع'}
+          </button>
         </div>
-
-        {prayerLocation.auto && (
-          <div className="prayer-location-controls">
-            <div className="row wrap" style={{ gap: 8 }}>
-              <button type="button" className="btn btn-secondary small-btn" onClick={locate} disabled={locating}>
-                <RefreshCw size={14} aria-hidden /> {locating ? 'جارٍ التحديد…' : 'تحديد موقعي'}
-              </button>
-              <label className="prayer-field prayer-field-inline">
-                <span>طريقة الحساب</span>
-                <select
-                  value={prayerLocation.method}
-                  onChange={(e) =>
-                    updatePrayerLocation({ method: e.target.value as PrayerCalculationMethod })
-                  }
-                >
-                  {CALCULATION_METHODS.map((m) => (
-                    <option key={m.id} value={m.id}>{m.label}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="prayer-field prayer-field-inline">
-                <span>مذهب العصر</span>
-                <select
-                  value={prayerLocation.asr}
-                  onChange={(e) => updatePrayerLocation({ asr: e.target.value as PrayerAsrSchool })}
-                >
-                  <option value="standard">الجمهور (الشافعي/المالكي/الحنبلي)</option>
-                  <option value="hanafi">الحنفي</option>
-                </select>
-              </label>
-            </div>
-            {locationError && <p className="small" style={{ color: 'var(--warn, #b45309)' }}>{locationError}</p>}
-          </div>
+        {locationError && (
+          <p className="small" style={{ marginTop: 10, color: 'var(--warn, #b45309)' }}>
+            {locationError}
+          </p>
         )}
       </section>
 

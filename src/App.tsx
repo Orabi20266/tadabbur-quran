@@ -13,6 +13,7 @@ import { HadithPage } from './pages/Hadith';
 import { Tafsir } from './pages/Tafsir';
 import { Ask } from './pages/Ask';
 import { Welcome } from './pages/Welcome';
+import { Prayers } from './pages/Prayers';
 import { useApp } from './lib/store';
 
 function useTheme() {
@@ -86,6 +87,14 @@ function Shell() {
         element={
           <Layout>
             <Dashboard />
+          </Layout>
+        }
+      />
+      <Route
+        path="/prayers"
+        element={
+          <Layout>
+            <Prayers />
           </Layout>
         }
       />

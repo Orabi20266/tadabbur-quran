@@ -8,11 +8,13 @@ import {
   History,
   House,
   MessagesSquare,
+  MoonStar,
   Settings,
 } from 'lucide-react';
 
 const tabs = [
   { to: '/', label: 'الرئيسية', icon: House, end: true },
+  { to: '/prayers', label: 'الصلوات', icon: MoonStar },
   { to: '/memorize', label: 'الحفظ', icon: BookOpenText },
   { to: '/tajweed', label: 'التجويد', icon: GraduationCap },
   { to: '/hadith', label: 'الحديث', icon: BookMarked },

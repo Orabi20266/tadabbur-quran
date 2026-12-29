@@ -1,0 +1,8 @@
+name = "tadabbur-prayers"
+main = "src/index.js"
+compatibility_date = "2026-12-29"
+
+[[d1_databases]]
+binding = "tadabbur_prayers"
+database_name = "tadabbur-prayers"
+database_id = "5062ed74-5591-4fc4-b019-ee14f1035419"

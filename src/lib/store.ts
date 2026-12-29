@@ -43,11 +43,7 @@ export const defaultSettings: Settings = {
   speechConsent: false,
 };
 
-export const defaultPrayerLocation: PrayerLocationSettings = {
-  auto: true,
-  method: 'ummalqura',
-  asr: 'standard',
-};
+export const defaultPrayerLocation: PrayerLocationSettings = {};
 
 export const defaultPrayerGroup: PrayerGroupState = {
   active: null,

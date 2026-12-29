@@ -4628,21 +4628,6 @@ input[type='range'] {
   height: 17px;
   accent-color: var(--accent);
 }
-.prayer-location-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-.prayer-field-inline {
-  flex: 1 1 180px;
-}
-.prayer-field-inline select {
-  padding: 8px 10px;
-  font-size: 13px;
-}
 .small-btn {
   min-height: 36px;
   padding: 0 12px;

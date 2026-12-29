@@ -76,17 +76,12 @@ export interface Streak {
 
 export type PrayerId = 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
 export type PrayerStatus = 'on_time' | 'mosque' | 'late' | 'missed' | 'none';
-export type PrayerCalculationMethod = 'mwl' | 'ummalqura' | 'isna' | 'egypt' | 'karachi' | 'tehran';
-export type PrayerAsrSchool = 'standard' | 'hanafi';
 
 export interface PrayerLocationSettings {
-  /** Automatically calculate the five daily times from the device location. */
-  auto: boolean;
+  /** Last located coordinates; times are fetched online for these coordinates. */
   lat?: number;
   lon?: number;
   label?: string;
-  method: PrayerCalculationMethod;
-  asr: PrayerAsrSchool;
   updatedAt?: number;
 }
 

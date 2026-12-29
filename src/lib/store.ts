@@ -1,9 +1,16 @@
 import { useSyncExternalStore } from 'react';
 import type {
   AppState,
+  DailyPrayerLog,
   DailyStat,
   EventType,
   Mistake,
+  PrayerGroupMembership,
+  PrayerGroupState,
+  PrayerId,
+  PrayerLocationSettings,
+  PrayerRecord,
+  PrayerStatus,
   Session,
   Settings,
   WordStat,
@@ -11,9 +18,20 @@ import type {
 
 export const STORAGE_KEY = 'tadabbur.v1';
 
+export const defaultPrayerTimes: Record<PrayerId, string> = {
+  fajr: '05:00',
+  dhuhr: '12:15',
+  asr: '15:30',
+  maghrib: '17:45',
+  isha: '19:15',
+};
+
 export const defaultSettings: Settings = {
   theme: 'system',
   fontSize: 30,
+  autoFitPage: true,
+  wordErrorColor: 'default',
+  tashkeelErrorColor: 'default',
   detectMistakes: true,
   detectTashkeel: true,
   hideAyahMarkers: false,
@@ -25,6 +43,17 @@ export const defaultSettings: Settings = {
   speechConsent: false,
 };
 
+export const defaultPrayerLocation: PrayerLocationSettings = {
+  auto: true,
+  method: 'ummalqura',
+  asr: 'standard',
+};
+
+export const defaultPrayerGroup: PrayerGroupState = {
+  active: null,
+  remindersEnabled: false,
+};
+
 const defaultState: AppState = {
   schema: 1,
   onboarded: false,
@@ -34,6 +63,10 @@ const defaultState: AppState = {
   wordStats: {},
   marks: {},
   daily: {},
+  prayers: {},
+  prayerTimes: defaultPrayerTimes,
+  prayerLocation: defaultPrayerLocation,
+  prayerGroup: defaultPrayerGroup,
   streak: { current: 0, longest: 0, lastDay: null, days: [] },
   lastRead: { surah: 67, ayah: 1 },
 };
@@ -47,6 +80,10 @@ function load(): AppState {
       ...defaultState,
       ...parsed,
       settings: { ...defaultSettings, ...(parsed.settings ?? {}) },
+      prayers: parsed.prayers ?? {},
+      prayerTimes: { ...defaultPrayerTimes, ...(parsed.prayerTimes ?? {}) },
+      prayerLocation: { ...defaultPrayerLocation, ...(parsed.prayerLocation ?? {}) },
+      prayerGroup: { ...defaultPrayerGroup, ...(parsed.prayerGroup ?? {}) },
       streak: { ...defaultState.streak, ...(parsed.streak ?? {}) },
       lastRead: { ...defaultState.lastRead, ...(parsed.lastRead ?? {}) },
     };
@@ -281,6 +318,70 @@ export function setLastRead(surah: number, ayah: number) {
   setState({ ...state, lastRead: { surah, ayah } });
 }
 
+export function updatePrayerRecord(
+  dateKey: string,
+  prayerId: PrayerId,
+  patch: Partial<PrayerRecord>,
+) {
+  const currentDay = state.prayers[dateKey] ?? {};
+  const currentRecord: PrayerRecord = currentDay[prayerId] ?? {
+    prayerId,
+    status: 'none',
+    scheduledTime: state.prayerTimes[prayerId] ?? defaultPrayerTimes[prayerId],
+    updatedAt: Date.now(),
+  };
+
+  const updatedRecord: PrayerRecord = {
+    ...currentRecord,
+    ...patch,
+    updatedAt: Date.now(),
+  };
+
+  const updatedDay: DailyPrayerLog = {
+    ...currentDay,
+    [prayerId]: updatedRecord,
+  };
+
+  setState({
+    ...state,
+    prayers: {
+      ...state.prayers,
+      [dateKey]: updatedDay,
+    },
+  });
+}
+
+export function updatePrayerTimes(times: Partial<Record<PrayerId, string>>) {
+  setState({
+    ...state,
+    prayerTimes: {
+      ...state.prayerTimes,
+      ...times,
+    },
+  });
+}
+
+export function updatePrayerLocation(patch: Partial<PrayerLocationSettings>) {
+  setState({
+    ...state,
+    prayerLocation: { ...state.prayerLocation, ...patch },
+  });
+}
+
+export function setPrayerGroup(active: PrayerGroupMembership | null) {
+  setState({
+    ...state,
+    prayerGroup: { ...state.prayerGroup, active },
+  });
+}
+
+export function setPrayerReminders(enabled: boolean) {
+  setState({
+    ...state,
+    prayerGroup: { ...state.prayerGroup, remindersEnabled: enabled },
+  });
+}
+
 export function resetAll() {
   setState({ ...defaultState });
 }
@@ -297,6 +398,8 @@ export function importState(json: string): boolean {
       ...defaultState,
       ...parsed,
       settings: { ...defaultSettings, ...(parsed.settings ?? {}) },
+      prayerLocation: { ...defaultPrayerLocation, ...(parsed.prayerLocation ?? {}) },
+      prayerGroup: { ...defaultPrayerGroup, ...(parsed.prayerGroup ?? {}) },
       streak: { ...defaultState.streak, ...(parsed.streak ?? {}) },
       lastRead: { ...defaultState.lastRead, ...(parsed.lastRead ?? {}) },
     });

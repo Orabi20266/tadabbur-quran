@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -8,9 +9,13 @@ import {
   EyeOff,
   Keyboard,
   ListChecks,
+  Maximize2,
   Mic,
+  Minus,
+  Palette,
   Pause,
   Play,
+  Plus,
   Settings2,
   SkipForward,
   Sparkles,
@@ -63,6 +68,9 @@ import type { TrackerMeta } from '../lib/tracker';
 import { playMistakeSound, primeMistakeSound } from '../lib/sound';
 import { muqattaahAt, spokenHint } from '../lib/muqattaat';
 import { usePlatformSpeech } from '../lib/usePlatformSpeech';
+import { readerColorVars } from '../lib/readerPrefs';
+import { usePageFit } from '../lib/usePageFit';
+import { ErrorColorControls } from '../components/ErrorColorControls';
 import { Sheet } from '../components/Sheet';
 import { WordSpan } from '../components/WordSpan';
 import { WordHistoryPanel } from '../components/WordHistoryPanel';
@@ -115,6 +123,7 @@ export function Reader() {
   /** A hidden word chosen as a new tracking anchor; never shows its text. */
   const [seekWord, setSeekWord] = useState<string | null>(null);
   const [navOpen, setNavOpen] = useState(false);
+  const [colorsOpen, setColorsOpen] = useState(false);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [engine, setEngine] = useState<SpeechEngine>(settings.speechEngine);
@@ -133,6 +142,21 @@ export function Reader() {
     () => (startWordKey ? pageWords.find((w) => w.key === startWordKey) : undefined),
     [pageWords, startWordKey],
   );
+  const fitKey = `${page}|${phase}|${hidden}|${settings.hideAyahMarkers}|${startIndex}`;
+  const { wrapRef, contentRef, fontSize: displayFontSize } = usePageFit(
+    settings.autoFitPage,
+    settings.fontSize,
+    fitKey,
+  );
+  const readerStyle: CSSProperties = readerColorVars(settings);
+
+  const zoom = (delta: number) => {
+    const base = settings.autoFitPage ? displayFontSize : settings.fontSize;
+    updateSettings({
+      autoFitPage: false,
+      fontSize: Math.min(52, Math.max(14, base + delta)),
+    });
+  };
 
   // The sheet may only flag words the reader has already passed; a word still
   // waiting at the cursor has not been recited yet.
@@ -770,7 +794,7 @@ export function Reader() {
     (!manualMode && (speechStatus === 'starting' || speechStatus === 'listening'));
 
   return (
-    <div className="reader-shell">
+    <div className="reader-shell" style={readerStyle}>
       <header className="reader-head">
         <button className="icon-btn" onClick={() => navigate('/')} aria-label="رجوع">
           <ArrowRight size={20} />
@@ -847,6 +871,50 @@ export function Reader() {
         </div>
       )}
 
+      <div className="reader-tools" aria-label="أدوات العرض">
+        <button
+          type="button"
+          className="tool-btn"
+          onClick={() => zoom(-2)}
+          aria-label="تصغير الخط"
+          title="تصغير الخط"
+        >
+          <Minus size={16} aria-hidden />
+        </button>
+        <button
+          type="button"
+          className="tool-btn"
+          onClick={() => zoom(2)}
+          aria-label="تكبير الخط"
+          title="تكبير الخط"
+        >
+          <Plus size={16} aria-hidden />
+        </button>
+        <button
+          type="button"
+          className={`tool-btn tool-wide${settings.autoFitPage ? ' is-on' : ''}`}
+          onClick={() => updateSettings({ autoFitPage: !settings.autoFitPage })}
+          aria-pressed={settings.autoFitPage}
+          title="ملاءمة الصفحة كاملة لشاشة الهاتف"
+        >
+          <Maximize2 size={14} aria-hidden />
+          ملاءمة
+        </button>
+        <button
+          type="button"
+          className="tool-btn tool-wide"
+          onClick={() => setColorsOpen(true)}
+          aria-label="ألوان الأخطاء والحركات"
+          title="ألوان أخطاء الكلمات والحركات"
+        >
+          <Palette size={14} aria-hidden />
+          الألوان
+        </button>
+        <span className="tool-size" aria-label="حجم الخط الحالي">
+          {arabicNumber(displayFontSize)}
+        </span>
+      </div>
+
       {phase === 'live' && lettersWord ? (
         <div className="letters-hint" dir="rtl">
           <Sparkles size={14} aria-hidden />
@@ -875,10 +943,14 @@ export function Reader() {
         </div>
       ) : null}
 
-      <main className="mushaf-wrap">
+      <main
+        className={`mushaf-wrap${settings.autoFitPage ? ' is-fitted' : ''}`}
+        ref={wrapRef}
+      >
         <article
           className={`mushaf${hidden && phase === 'live' ? ' is-hidden-mode' : ''}`}
-          style={{ fontSize: `${settings.fontSize}px` }}
+          style={{ fontSize: `${displayFontSize}px` }}
+          ref={contentRef}
           aria-label={`صفحة ${page} من المصحف`}
         >
           <header className="mushaf-page-head">
@@ -1257,6 +1329,17 @@ export function Reader() {
             </p>
           </div>
         ) : null}
+      </Sheet>
+
+      <Sheet
+        open={colorsOpen}
+        title="ألوان الأخطاء والحركات"
+        onClose={() => setColorsOpen(false)}
+      >
+        <ErrorColorControls
+          settings={settings}
+          onChange={(patch) => updateSettings(patch)}
+        />
       </Sheet>
     </div>
   );

@@ -948,12 +948,62 @@ h1 {
 /* ---------- reader ---------- */
 
 .reader-shell {
+  height: 100dvh;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
   max-width: var(--max);
   margin: 0 auto;
   padding-bottom: calc(var(--bottom-h) + env(safe-area-inset-bottom) + 14px);
+}
+
+.reader-tools {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 30px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tool-btn:hover {
+  background: var(--surface-2);
+}
+
+.tool-btn.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+
+.tool-wide {
+  padding: 0 9px;
+}
+
+.tool-size {
+  min-width: 2.2em;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .reader-head {
@@ -1162,7 +1212,13 @@ h1 {
 
 .mushaf-wrap {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   padding: 4px 8px 0;
+}
+
+.mushaf-wrap.is-fitted {
+  overflow: hidden;
 }
 
 /* صفحة مصحف كاملة: واجهة بسيطة بلا إطار زخرفي، والآيات تملأ العرض. */
@@ -1275,17 +1331,76 @@ h1 {
 }
 
 .word.is-wrong {
-  color: var(--danger);
-  background: var(--danger-soft);
+  color: var(--word-error);
+  background: color-mix(in srgb, var(--word-error) 14%, var(--surface));
   text-decoration: underline dotted 2px currentColor;
   text-underline-offset: 0.24em;
 }
 
 .word.is-tashkeel {
-  color: var(--warning);
-  background: var(--warning-soft);
+  color: var(--tashkeel-error);
+  background: color-mix(in srgb, var(--tashkeel-error) 14%, var(--surface));
   text-decoration: underline dotted 2px currentColor;
   text-underline-offset: 0.24em;
+}
+
+.color-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.color-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.color-sample {
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-weight: 600;
+  color: var(--sample-color);
+  background: color-mix(in srgb, var(--sample-color) 14%, var(--surface));
+}
+
+.swatches {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.swatch {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 2px solid var(--border);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.swatch.is-active {
+  border-color: var(--text);
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
+}
+
+.swatch-custom {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: conic-gradient(#b03a2e, #8a5a00, #1e6b4a, #1d5b8a, #6b3fa0, #b03a2e);
+}
+
+.swatch-custom input[type='color'] {
+  position: absolute;
+  inset: -8px;
+  width: 46px;
+  height: 46px;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
 }
 
 .word.is-peek {
@@ -4157,4 +4272,471 @@ input[type='range'] {
     margin-inline-start: 0;
     width: 100%;
   }
+}
+
+/* ---------- صفحة التعريف (Welcome) ---------- */
+
+.brand-sm {
+  font-size: 16px;
+  padding: 5px 12px;
+}
+
+.welcome {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 28px;
+  padding: 20px 18px calc(32px + env(safe-area-inset-bottom));
+  background:
+    radial-gradient(90% 40% at 50% 0%, var(--accent-soft) 0%, transparent 70%),
+    var(--bg);
+}
+
+.welcome-bar {
+  width: min(100%, 900px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.welcome-main {
+  width: min(100%, 900px);
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+}
+
+.welcome-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  padding-top: 12px;
+}
+
+.welcome-hero h1 {
+  font-size: clamp(26px, 5.2vw, 42px);
+  line-height: 1.28;
+  letter-spacing: -0.01em;
+  max-width: 30ch;
+}
+
+.welcome-lead {
+  font-size: clamp(15px, 2.4vw, 17px);
+  line-height: 1.95;
+  color: var(--text-muted);
+  max-width: 66ch;
+}
+
+.welcome-cta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.welcome-cta .btn {
+  min-height: 46px;
+  padding: 0 20px;
+}
+
+.welcome-note {
+  font-size: 12.5px;
+}
+
+.welcome-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.welcome-section h2 {
+  font-size: clamp(19px, 3vw, 24px);
+  line-height: 1.4;
+}
+
+.welcome-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.welcome-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.welcome-card h3 {
+  font-size: 15.5px;
+}
+
+.welcome-card p {
+  font-size: 13.5px;
+  line-height: 1.8;
+  color: var(--text-muted);
+}
+
+.welcome-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  list-style: none;
+}
+
+.welcome-steps li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+
+.welcome-step-n {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+  font-family: var(--font-quran);
+  font-size: 18px;
+}
+
+.welcome-steps li > span:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.welcome-steps strong {
+  font-size: 14.5px;
+}
+
+.welcome-steps small {
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--text-muted);
+}
+
+.welcome-faq {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.welcome-faq details {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 0 14px;
+}
+
+.welcome-faq summary {
+  cursor: pointer;
+  padding: 13px 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  list-style: none;
+}
+
+.welcome-faq summary::-webkit-details-marker {
+  display: none;
+}
+
+.welcome-faq summary::before {
+  content: '+';
+  display: inline-block;
+  width: 1.1em;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.welcome-faq details[open] summary::before {
+  content: '−';
+}
+
+.welcome-faq p {
+  padding-bottom: 14px;
+  font-size: 13.5px;
+  line-height: 1.85;
+  color: var(--text-muted);
+}
+
+.welcome-books p {
+  font-size: 14px;
+  line-height: 1.9;
+  color: var(--text-muted);
+  max-width: 70ch;
+}
+
+.welcome-books {
+  gap: 14px;
+  padding: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+
+.welcome-foot {
+  width: min(100%, 900px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.welcome-foot nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 13.5px;
+}
+
+.welcome-foot nav a {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.welcome-foot small {
+  font-size: 12.5px;
+}
+
+/* ---------- prayers tracker ---------- */
+.prayer-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+.prayer-tile {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: var(--radius-md);
+  padding: 12px 10px;
+  text-align: right;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+.prayer-tile:hover { background: var(--surface-2); }
+.prayer-tile.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.prayer-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--border-strong, #cbd5d1);
+  flex: 0 0 auto;
+}
+.prayer-dot.tone-good, .prayer-status.tone-good { color: #1e7a4a; }
+.prayer-dot.tone-good { background: #2f9e63; }
+.prayer-dot.tone-warn, .prayer-status.tone-warn { color: #b45309; }
+.prayer-dot.tone-warn { background: #f59e0b; }
+.prayer-dot.tone-bad, .prayer-status.tone-bad { color: #c0392b; }
+.prayer-dot.tone-bad { background: #e05a4f; }
+.prayer-dot.tone-muted, .prayer-status.tone-muted { color: var(--text-muted); }
+.prayer-status { font-weight: 600; }
+
+.prayer-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.prayer-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.prayer-field > span {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.prayer-field input,
+.prayer-field select,
+.prayer-field textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font: inherit;
+  color: var(--text);
+}
+.prayer-field textarea { resize: vertical; min-height: 84px; }
+.prayer-field-full { grid-column: 1 / -1; }
+.prayer-times-editor {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+.prayer-time-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.prayer-time-row input {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font: inherit;
+  color: var(--text);
+}
+
+@media (max-width: 900px) {
+  .prayer-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .prayer-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .prayer-form { grid-template-columns: 1fr; }
+  .prayer-times-editor { grid-template-columns: 1fr; }
+}
+
+/* ---------- prayer location, reminders & groups ---------- */
+.toggle-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.toggle-inline input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent);
+}
+.prayer-location-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.prayer-field-inline {
+  flex: 1 1 180px;
+}
+.prayer-field-inline select {
+  padding: 8px 10px;
+  font-size: 13px;
+}
+.small-btn {
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.prayer-reminder-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+.prayer-reminder-text {
+  flex: 1;
+  min-width: 0;
+}
+.prayer-reminder-text .muted { opacity: 0.85; }
+.prayer-group-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.prayer-group-notice,
+.prayer-group-error {
+  font-size: 13px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+}
+.prayer-group-notice {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+.prayer-group-error {
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  color: var(--danger);
+}
+.prayer-group-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.prayer-group-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.prayer-group-setup .prayer-form { margin-top: 4px; }
+.prayer-board {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.prayer-board-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.prayer-board-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.prayer-board-row.is-me {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.prayer-rank {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 700;
+}
+.prayer-member {
+  font-weight: 600;
+  flex: 1;
+  min-width: 80px;
+}
+.prayer-score {
+  color: var(--accent-strong);
+  font-size: 13px;
+  white-space: nowrap;
 }

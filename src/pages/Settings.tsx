@@ -33,6 +33,7 @@ import {
   offlineCount,
 } from '../lib/dorarOffline';
 import { ToggleRow } from '../components/ToggleRow';
+import { ErrorColorControls } from '../components/ErrorColorControls';
 
 const themes: { id: Theme; label: string; icon: typeof Sun }[] = [
   { id: 'light', label: 'فاتح', icon: Sun },
@@ -195,7 +196,7 @@ export function Settings() {
           </span>
           <input
             type="range"
-            min={22}
+            min={14}
             max={52}
             step={1}
             value={settings.fontSize}
@@ -274,7 +275,23 @@ export function Settings() {
       </section>
 
       <section className="card settings-card">
+        <h2 className="section-title">
+          <Palette size={17} aria-hidden /> ألوان الأخطاء والحركات
+        </h2>
+        <ErrorColorControls
+          settings={settings}
+          onChange={(patch) => updateSettings(patch)}
+        />
+      </section>
+
+      <section className="card settings-card">
         <h2 className="section-title">العرض</h2>
+        <ToggleRow
+          label="ملاءمة صفحة المصحف للشاشة"
+          hint="تُصغَّر الصفحة الكاملة لتظهر على شاشة الهاتف، ويمكنك التكبير منها داخل القراءة"
+          checked={settings.autoFitPage}
+          onChange={(v) => updateSettings({ autoFitPage: v })}
+        />
         <ToggleRow
           label="تظليل سجل الأخطاء"
           hint="ألوان خفيفة على الكلمات التي أخطأت فيها سابقاً"

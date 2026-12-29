@@ -135,7 +135,9 @@ export function Prayers() {
   const [reminderBanner, setReminderBanner] = useState<PrayerId | null>(null);
   const remindedRef = useRef<Set<string>>(loadReminded());
 
-  const [groupTab, setGroupTab] = useState<'create' | 'join'>('create');
+  const [groupTab, setGroupTab] = useState<'create' | 'join'>(
+    () => (joinCodeFromLocation() ? 'join' : 'create'),
+  );
   const [groupName, setGroupName] = useState('');
   const [memberName, setMemberName] = useState('');
   const [joinCode, setJoinCode] = useState(() => joinCodeFromLocation() ?? '');

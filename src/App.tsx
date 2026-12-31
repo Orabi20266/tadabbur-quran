@@ -15,6 +15,7 @@ import { Ask } from './pages/Ask';
 import { Welcome } from './pages/Welcome';
 import { Prayers } from './pages/Prayers';
 import { useApp } from './lib/store';
+import { useAppUsage } from './lib/useAppUsage';
 
 function useTheme() {
   const theme = useApp((s) => s.settings.theme);
@@ -35,6 +36,7 @@ function useTheme() {
 
 function Shell() {
   useTheme();
+  useAppUsage();
   const onboarded = useApp((s) => s.onboarded);
   const { pathname } = useLocation();
 

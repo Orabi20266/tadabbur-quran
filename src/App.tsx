@@ -1,7 +1,6 @@
 import { useEffect } from 'react';
-import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
-import { UpdateBanner } from './components/UpdateBanner';
 import { Dashboard } from './pages/Dashboard';
 import { Reader } from './pages/Reader';
 import { Tracker } from './pages/Tracker';
@@ -14,6 +13,7 @@ import { Tafsir } from './pages/Tafsir';
 import { Ask } from './pages/Ask';
 import { Prayers } from './pages/Prayers';
 import { useApp } from './lib/store';
+import { useAppUsage } from './lib/useAppUsage';
 
 function useTheme() {
   const theme = useApp((s) => s.settings.theme);
@@ -34,16 +34,11 @@ function useTheme() {
 
 function Shell() {
   useTheme();
+  useAppUsage();
   const onboarded = useApp((s) => s.onboarded);
-  const { pathname } = useLocation();
 
   return (
-    <>
-      <UpdateBanner />
-      {!onboarded && pathname !== '/onboarding' ? (
-        <Navigate to="/onboarding" replace />
-      ) : (
-        <Routes>
+    <Routes>
       <Route path="/onboarding" element={<Onboarding />} />
       <Route path="/read/:surah" element={<Reader />} />
       <Route
@@ -126,10 +121,8 @@ function Shell() {
           </Layout>
         }
       />
-        <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      )}
-    </>
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   );
 }
 

@@ -74,6 +74,13 @@ export interface Streak {
   days: string[];
 }
 
+export interface UsageStats {
+  /** Total active foreground time in milliseconds. */
+  totalMs: number;
+  /** Active foreground time per civil day (YYYY-MM-DD). */
+  days: Record<string, number>;
+}
+
 export type PrayerId = 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
 export type PrayerStatus = 'on_time' | 'mosque' | 'late' | 'missed' | 'none';
 
@@ -126,6 +133,7 @@ export interface AppState {
   prayerTimes: Record<PrayerId, string>; // default times HH:mm
   prayerLocation: PrayerLocationSettings;
   prayerGroup: PrayerGroupState;
+  usage: UsageStats;
   streak: Streak;
   lastRead: { surah: number; ayah: number };
 }

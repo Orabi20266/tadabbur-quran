@@ -1,11 +1,15 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
   BookMarked,
   BookOpen,
+  BookOpenText,
+  Clock3,
   Flame,
   GraduationCap,
   MessageCircle,
+  MoonStar,
   Play,
   Sparkles,
   Target,
@@ -13,6 +17,8 @@ import {
 } from 'lucide-react';
 import { useApp, todayKey, highlightLevel, memorizedCount } from '../lib/store';
 import { getSurah, arabicNumber, wordsOf } from '../lib/quran';
+import { PRAYER_NAMES, nextPrayer, parseHHMM } from '../lib/prayerReminders';
+import { formatCountdown, formatUsage } from '../lib/usage';
 
 function Ring({ value, max }: { value: number; max: number }) {
   const pct = Math.min(100, Math.round((value / Math.max(1, max)) * 100));
@@ -40,6 +46,23 @@ export function Dashboard() {
   const sessions = useApp((s) => s.sessions);
   const wordStats = useApp((s) => s.wordStats);
   const lastRead = useApp((s) => s.lastRead);
+  const prayerTimes = useApp((s) => s.prayerTimes);
+  const usage = useApp((s) => s.usage);
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const nextId = nextPrayer(prayerTimes, now);
+  const nextAt = nextId ? parseHHMM(prayerTimes[nextId]) : null;
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const isTomorrow = nextAt !== null && nextAt <= nowMinutes;
+  const remainingMs =
+    nextAt === null ? 0 : Math.max(0, (nextAt - nowMinutes + (isTomorrow ? 1440 : 0)) * 60000 - now.getSeconds() * 1000);
+  const totalUsage = formatUsage(usage.totalMs);
+  const todayUsage = formatUsage(usage.days[todayKey()] ?? 0);
 
   const goalAyahs = settings.goalAyahs;
   const doneAyahs = daily?.ayahs ?? 0;
@@ -131,6 +154,48 @@ export function Dashboard() {
         <p className="home-hero-note">
           يظهر النص كلمةً بكلمة أثناء التلاوة، ويتوفّر التتبّع اليدوي عند تعذّر الميكروفون.
         </p>
+      </section>
+
+      <section className="home-summary-grid" aria-label="حالتك الآن">
+        <Link className="card home-summary-card" to="/prayers">
+          <span className="home-summary-icon">
+            <MoonStar size={19} aria-hidden />
+          </span>
+          <span className="home-summary-text">
+            <small>الصلاة القادمة</small>
+            <strong>
+              {nextId ? PRAYER_NAMES[nextId] : '—'} · {nextId ? prayerTimes[nextId] : ''}
+            </strong>
+            <small className="muted">
+              {isTomorrow ? 'غداً، ' : ''}
+              {formatCountdown(remainingMs)}
+            </small>
+          </span>
+        </Link>
+
+        <Link className="card home-summary-card" to={readHref}>
+          <span className="home-summary-icon">
+            <BookOpenText size={19} aria-hidden />
+          </span>
+          <span className="home-summary-text">
+            <small>آخر آية توقفت عندها</small>
+            <strong>
+              {continueSurah.name} · الآية {arabicNumber(lastRead.ayah)}
+            </strong>
+            <small className="muted">تابع التلاوة من هنا</small>
+          </span>
+        </Link>
+
+        <Link className="card home-summary-card" to="/activity">
+          <span className="home-summary-icon">
+            <Clock3 size={19} aria-hidden />
+          </span>
+          <span className="home-summary-text">
+            <small>ساعات استخدام التطبيق</small>
+            <strong>{totalUsage.label}</strong>
+            <small className="muted">اليوم: {todayUsage.label}</small>
+          </span>
+        </Link>
       </section>
 
       <section className="card home-stats" aria-label="ملخصك">

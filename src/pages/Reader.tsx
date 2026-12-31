@@ -177,6 +177,8 @@ export function Reader() {
   const pendingTokensRef = useRef<string[]>([]);
   /** Last heard words, held to recognise a restart from another position. */
   const jumpBufferRef = useRef<{ raw: string; normalized: string }[]>([]);
+  /** Auto-jump to where the reader begins is allowed only before tracking starts. */
+  const jumpLockedRef = useRef(false);
   /** Word to land on when a jump replaces the current page's tracker. */
   const pendingSeekRef = useRef<string | null>(null);
   const toastTimer = useRef<number | null>(null);
@@ -226,8 +228,13 @@ export function Reader() {
         buffer.push({ raw, normalized });
         if (buffer.length > JUMP_WINDOW) buffer.shift();
 
-        // The isti'adha/basmalah is never a position anchor.
-        if (!isPreamblePhrase(buffer.map((entry) => entry.normalized))) {
+        // Jump to the reader's starting position only before tracking begins.
+        // Once reading is underway, keep the cursor stable so recitation continues.
+        const canJump =
+          !jumpLockedRef.current &&
+          wordsRef.current === 0 &&
+          Object.keys(statusesRef.current).length === 0;
+        if (canJump && !isPreamblePhrase(buffer.map((entry) => entry.normalized))) {
           const jump = findJumpTarget(buffer);
           if (jump) {
             const used = buffer.slice(-jump.used);
@@ -236,6 +243,7 @@ export function Reader() {
             if (target && target.page === currentPage) {
               const tracker = trackerRef.current;
               if (tracker?.seekTo(target.key)) {
+                jumpLockedRef.current = true;
                 // Re-feed the anchor words at their new place: they were really
                 // recited, so they are revealed and counted, never blamed.
                 tracker.feed(used.map((entry) => entry.raw));
@@ -245,6 +253,7 @@ export function Reader() {
               }
             } else if (target) {
               // Another page: rebuild the tracker there and resume speaking.
+              jumpLockedRef.current = true;
               jumpBufferRef.current = [];
               pageAdvanceRef.current = true;
               pendingSeekRef.current = target.key;
@@ -262,6 +271,9 @@ export function Reader() {
               return;
             }
           }
+        } else if (!canJump) {
+          // No more position jumps after reading has started.
+          jumpLockedRef.current = true;
         }
 
         const tracker = trackerRef.current;
@@ -369,6 +381,7 @@ export function Reader() {
       setRevealed({});
       setSummary(null);
       jumpBufferRef.current = [];
+      jumpLockedRef.current = false;
       pendingSeekRef.current = null;
       pausedRef.current = false;
       setPaused(false);
@@ -419,6 +432,7 @@ export function Reader() {
     setCursor(0);
     setStartWordKey(null);
     jumpBufferRef.current = [];
+    jumpLockedRef.current = false;
     pendingSeekRef.current = null;
   }, [firstAyah.ayah, firstAyah.surah, hidden, stopSpeech]);
 

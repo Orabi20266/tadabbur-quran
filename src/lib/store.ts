@@ -13,6 +13,7 @@ import type {
   PrayerStatus,
   Session,
   Settings,
+  UsageStats,
   WordStat,
 } from './types';
 
@@ -50,6 +51,8 @@ export const defaultPrayerGroup: PrayerGroupState = {
   remindersEnabled: false,
 };
 
+export const defaultUsage: UsageStats = { totalMs: 0, days: {} };
+
 const defaultState: AppState = {
   schema: 1,
   onboarded: false,
@@ -63,6 +66,7 @@ const defaultState: AppState = {
   prayerTimes: defaultPrayerTimes,
   prayerLocation: defaultPrayerLocation,
   prayerGroup: defaultPrayerGroup,
+  usage: defaultUsage,
   streak: { current: 0, longest: 0, lastDay: null, days: [] },
   lastRead: { surah: 67, ayah: 1 },
 };
@@ -80,6 +84,10 @@ function load(): AppState {
       prayerTimes: { ...defaultPrayerTimes, ...(parsed.prayerTimes ?? {}) },
       prayerLocation: { ...defaultPrayerLocation, ...(parsed.prayerLocation ?? {}) },
       prayerGroup: { ...defaultPrayerGroup, ...(parsed.prayerGroup ?? {}) },
+      usage: {
+        totalMs: parsed.usage?.totalMs ?? 0,
+        days: { ...(parsed.usage?.days ?? {}) },
+      },
       streak: { ...defaultState.streak, ...(parsed.streak ?? {}) },
       lastRead: { ...defaultState.lastRead, ...(parsed.lastRead ?? {}) },
     };
@@ -378,6 +386,20 @@ export function setPrayerReminders(enabled: boolean) {
   });
 }
 
+/** Add active foreground time to the total and today's usage. */
+export function addUsageMs(ms: number) {
+  if (!Number.isFinite(ms) || ms <= 0) return;
+  const day = todayKey();
+  const prev = state.usage;
+  setState({
+    ...state,
+    usage: {
+      totalMs: prev.totalMs + ms,
+      days: { ...prev.days, [day]: (prev.days[day] ?? 0) + ms },
+    },
+  });
+}
+
 export function resetAll() {
   setState({ ...defaultState });
 }
@@ -396,6 +418,10 @@ export function importState(json: string): boolean {
       settings: { ...defaultSettings, ...(parsed.settings ?? {}) },
       prayerLocation: { ...defaultPrayerLocation, ...(parsed.prayerLocation ?? {}) },
       prayerGroup: { ...defaultPrayerGroup, ...(parsed.prayerGroup ?? {}) },
+      usage: {
+        totalMs: parsed.usage?.totalMs ?? 0,
+        days: { ...(parsed.usage?.days ?? {}) },
+      },
       streak: { ...defaultState.streak, ...(parsed.streak ?? {}) },
       lastRead: { ...defaultState.lastRead, ...(parsed.lastRead ?? {}) },
     });

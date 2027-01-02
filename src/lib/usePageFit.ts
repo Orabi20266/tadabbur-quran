@@ -48,7 +48,13 @@ export function usePageFit(
 
   useEffect(() => {
     const id = requestAnimationFrame(measure);
-    return () => cancelAnimationFrame(id);
+    // Re-measure after fonts/layout settle (important on first mobile paint).
+    const t = window.setTimeout(measure, 120);
+    void document.fonts?.ready?.then(() => measure());
+    return () => {
+      cancelAnimationFrame(id);
+      window.clearTimeout(t);
+    };
   }, [measure, fitKey]);
 
   useEffect(() => {
@@ -56,6 +62,7 @@ export function usePageFit(
     if (!wrap) return;
     const onResize = () => measure();
     window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
     window.visualViewport?.addEventListener('resize', onResize);
     let observer: ResizeObserver | undefined;
     if (typeof ResizeObserver !== 'undefined') {
@@ -64,6 +71,7 @@ export function usePageFit(
     }
     return () => {
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
       window.visualViewport?.removeEventListener('resize', onResize);
       observer?.disconnect();
     };

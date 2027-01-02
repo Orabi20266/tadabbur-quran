@@ -148,6 +148,30 @@ export function Reader() {
     settings.fontSize,
     fitKey,
   );
+
+  const swipeRef = useRef<{ x: number; y: number; id: number } | null>(null);
+  const onSwipeStart = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    // Don't hijack taps on interactive controls/words or while picking text.
+    if (target?.closest('button, a, input, select, textarea, label, .word, .reader-tools')) return;
+    swipeRef.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+  };
+  const onSwipeEnd = (e: React.PointerEvent<HTMLElement>) => {
+    const start = swipeRef.current;
+    swipeRef.current = null;
+    if (!start || start.id !== e.pointerId) return;
+    if (phase === 'live') return; // avoid accidental page jumps during recitation
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+    // Swipe left = next page, swipe right = previous page.
+    if (dx < 0) goPage(page + 1);
+    else goPage(page - 1);
+  };
+  const onSwipeCancel = () => {
+    swipeRef.current = null;
+  };
   const readerStyle: CSSProperties = readerColorVars(settings);
 
   const zoom = (delta: number) => {
@@ -960,6 +984,9 @@ export function Reader() {
       <main
         className={`mushaf-wrap${settings.autoFitPage ? ' is-fitted' : ''}`}
         ref={wrapRef}
+        onPointerDown={onSwipeStart}
+        onPointerUp={onSwipeEnd}
+        onPointerCancel={onSwipeCancel}
       >
         <article
           className={`mushaf${hidden && phase === 'live' ? ' is-hidden-mode' : ''}`}

@@ -1333,6 +1333,7 @@ h1 {
   min-height: 0;
   overflow-y: auto;
   padding: 4px 8px 0;
+  touch-action: pan-y;
 }
 
 .mushaf-wrap.is-fitted {
